@@ -1,0 +1,774 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  personalKitStateDir,
+  readPersonalKitConfig,
+  writePersonalKitConfig,
+  validateBranchName,
+} from '../core/config.mjs';
+import {
+  backupDirectory,
+  backupFile,
+  createLibrarySkeleton,
+  validateLibrary,
+} from '../core/library.mjs';
+import {
+  cloneRepo,
+  addRemote,
+  commitAll,
+  commitPaths,
+  divergence,
+  fastForward,
+  fetchOrigin,
+  gitIdentity,
+  gitOrigin,
+  gitStatus,
+  initGitRepo,
+  isGitRepo,
+  pushBranch,
+} from '../core/git.mjs';
+import {
+  fileManifest,
+} from '../core/files.mjs';
+import {
+  buildLocalSkillView,
+  compareSkills,
+  scanLibrarySkills,
+  skillManifest,
+  validateLibrarySkillName,
+} from '../core/skills.mjs';
+import {
+  comparePluginDirs,
+  installedPluginDir,
+  pluginAssetDir,
+  readPluginPackage,
+  scanLibraryPlugins,
+  snapshotPluginToDir,
+} from '../core/plugins.mjs';
+import {
+  findProjectRoot,
+  normalizeRepoDir,
+  projectKeyForWorkspace,
+  toPosix,
+} from '../core/paths.mjs';
+import { copyFlatSkill, copyTree } from '../core/files.mjs';
+
+const DEFAULT_BRANCH = 'main';
+
+function optionValue(value, ...args) {
+  return typeof value === 'function' ? value(...args) : value;
+}
+
+function messageOf(error) {
+  return error?.message ? String(error.message) : String(error);
+}
+
+function validateRemote(remote) {
+  const value = String(remote ?? '').trim();
+  if (!value) throw new Error('请填写私有库的 Git 地址');
+  if (/^https?:\/\//iu.test(value)) {
+    try {
+      const url = new URL(value);
+      if (url.username || url.password) {
+        throw new Error('不要把账号、密码或令牌写进 Git 地址；请交给本机 Git 凭据管理器处理');
+      }
+    } catch (error) {
+      if (/不要把账号/u.test(messageOf(error))) throw error;
+    }
+  }
+  return value;
+}
+
+function cleanMessage(value, fallback) {
+  const message = String(value ?? '').trim();
+  return (message || fallback).slice(0, 500);
+}
+
+function sameSkillLocation(localSkill, librarySkill) {
+  if (!localSkill?.valid || !librarySkill?.valid) return false;
+  if (!localSkill.managed || localSkill.readOnly) return false;
+  if (localSkill.scope !== librarySkill.scope) return false;
+  if (localSkill.name !== librarySkill.name) return false;
+  if (librarySkill.scope === 'global') return localSkill.rootKey === 'user-dsh';
+  if (librarySkill.scope === 'project') {
+    return localSkill.rootKey === 'project-dsh' && localSkill.projectKey === librarySkill.projectKey;
+  }
+  return false;
+}
+
+function safeManifestHash(dir) {
+  try {
+    if (!fs.existsSync(dir)) return null;
+    return fileManifest(dir).hash;
+  } catch {
+    return null;
+  }
+}
+
+function sameHash(left, right) {
+  return typeof left === 'string' && typeof right === 'string' && left === right;
+}
+
+export function createPersonalKitService(options = {}) {
+  function environment() {
+    const homeValue = optionValue(options.home)
+      ?? process.env.DSH_HOME
+      ?? path.join(os.homedir(), '.dsh');
+    const home = path.resolve(homeValue);
+    const agentsValue = optionValue(options.agentsHome)
+      ?? process.env.DSH_AGENTS_HOME
+      ?? path.join(os.homedir(), '.agents');
+    const agentsHome = path.resolve(agentsValue);
+    const row = optionValue(options.stateDir);
+    const domainHome = row ? path.resolve(row) : (options.home !== undefined ? personalKitStateDir({ home }) : personalKitStateDir({ home }));
+    const fromEnv = optionValue(options.profileDir) ?? process.env.DSH_PROFILE_DIR ?? null;
+    const profileDir = fromEnv ? path.resolve(fromEnv) : null;
+    const defaultRepoDir = path.resolve(
+      optionValue(options.defaultRepoDir) ?? path.join(home, 'personal-kit'),
+    );
+    return {
+      home,
+      agentsHome,
+      domainHome,
+      backupRoot: path.join(domainHome, 'backups'),
+      profileDir,
+      defaultRepoDir,
+    };
+  }
+
+  function workspaceInfo(workspace) {
+    const fallback = optionValue(options.workspace) ?? process.cwd();
+    const given = typeof workspace === 'string' && workspace.trim() ? workspace.trim() : fallback;
+    const pathValue = path.resolve(given);
+    const projectRoot = findProjectRoot(pathValue);
+    return {
+      workspace: pathValue,
+      projectRoot,
+      projectKey: projectKeyForWorkspace(projectRoot),
+    };
+  }
+
+  function loadConfig(env) {
+    try {
+      return { config: readPersonalKitConfig({ home: env.home, stateDir: env.domainHome }), error: null };
+    } catch (error) {
+      return {
+        config: { repoDir: null, remote: '', branch: DEFAULT_BRANCH },
+        error: messageOf(error),
+      };
+    }
+  }
+
+  async function pluginManager() {
+    try {
+      return optionValue(options.pluginManager) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function skillsService() {
+    try {
+      return optionValue(options.skillsService) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function readLocalPlugins(env) {
+    const manager = await pluginManager();
+    if (!manager || typeof manager.listBundles !== 'function') {
+      return { items: [], error: 'DSH 插件管理器暂时不可用，无法读取当前 profile 的插件' };
+    }
+    if (!env.profileDir) {
+      return { items: [], error: '不知道当前 DSH profile 的目录，无法读取已装插件' };
+    }
+    try {
+      const bundles = await manager.listBundles();
+      const items = [];
+      for (const bundle of Array.isArray(bundles) ? bundles : []) {
+        if (!bundle?.installed || bundle.availability !== 'profile' || !bundle.name) continue;
+        const dir = installedPluginDir(env.profileDir, bundle.name);
+        let hash = null;
+        let meta = null;
+        try {
+          if (fs.existsSync(dir)) {
+            meta = readPluginPackage(dir);
+            hash = meta.valid ? fileManifest(dir).hash : null;
+          }
+        } catch {
+          // The official listing is still useful when a package directory cannot be read.
+        }
+        items.push({
+          localId: `plugin:${bundle.name}`,
+          assetId: `plugin:${bundle.name}`,
+          kind: 'plugin',
+          name: bundle.name,
+          version: bundle.version ?? meta?.version ?? '',
+          description: bundle.description ?? meta?.description ?? '',
+          enabled: Boolean(bundle.enabled),
+          availability: bundle.availability,
+          source: bundle.source ?? '',
+          official: Boolean(bundle.official),
+          removable: Boolean(bundle.removable),
+          dir,
+          hash,
+          valid: Boolean(meta?.valid),
+          errors: meta && !meta.valid ? meta.errors : [],
+        });
+      }
+      items.sort((a, b) => a.name.localeCompare(b.name));
+      return { items, error: null };
+    } catch (error) {
+      return { items: [], error: `读取 DSH 插件列表失败：${messageOf(error)}` };
+    }
+  }
+
+  function readLibraryAssets(repoDir, env, ws) {
+    const skills = scanLibrarySkills(repoDir).map((skill) => {
+      let manifest = null;
+      let hash = null;
+      try {
+        manifest = skillManifestSafe(skill);
+        hash = manifest?.hash ?? null;
+      } catch {
+        hash = null;
+      }
+      return {
+        ...skill,
+        kind: 'skill',
+        manifestHash: hash,
+        libraryState: skill.valid ? 'only-library' : 'invalid',
+      };
+    });
+    const plugins = scanLibraryPlugins(repoDir).map((plugin) => ({
+      ...plugin,
+      localId: plugin.assetId,
+      libraryState: plugin.valid ? 'only-library' : 'invalid',
+    }));
+    return { skills, plugins, projectKey: ws.projectKey };
+  }
+
+  function skillManifestSafe(skill) {
+    // Imported lazily here to keep the service's top-level exports tidy for tests.
+    return skillManifest(skill);
+  }
+
+  async function getState({ workspace } = {}) {
+    const env = environment();
+    const ws = workspaceInfo(workspace);
+    const loaded = loadConfig(env);
+    const config = loaded.config;
+    const state = {
+      ok: true,
+      config,
+      configError: loaded.error,
+      defaults: { repoDir: env.defaultRepoDir, branch: DEFAULT_BRANCH },
+      workspace: ws,
+      library: {
+        connected: false,
+        ok: false,
+        name: null,
+        dir: config.repoDir,
+        error: null,
+      },
+      git: null,
+      gitIdentity: null,
+      localSkills: [],
+      librarySkills: [],
+      localPlugins: [],
+      libraryPlugins: [],
+      effectiveAvailable: false,
+      effectiveError: null,
+      pluginError: null,
+      backupRoot: env.backupRoot,
+    };
+
+    if (!config.repoDir) {
+      state.library.error = '还没有连接私有库';
+    } else {
+      const validated = validateLibrary(config.repoDir);
+      if (!validated.ok) {
+        state.library.error = validated.error;
+      } else {
+        state.library.connected = true;
+        state.library.ok = true;
+        state.library.name = validated.meta.name;
+        if (!isGitRepo(config.repoDir)) {
+          state.library.warning = '这个目录还没有初始化 Git；请重新建立或连接私有库';
+        } else {
+          try {
+            const status = gitStatus(config.repoDir);
+            const remote = divergence(config.repoDir, config.branch);
+            state.git = {
+              ...status,
+              head: status.branch,
+              checkedOutBranch: status.branch,
+              targetBranch: config.branch,
+              remote,
+            };
+            state.gitIdentity = gitIdentity(config.repoDir);
+          } catch (error) {
+            state.git = {
+              isRepo: true,
+              clean: false,
+              changed: [],
+              branch: null,
+              ahead: 0,
+              behind: 0,
+              error: messageOf(error),
+            };
+          }
+        }
+        try {
+          const assets = readLibraryAssets(config.repoDir, env, ws);
+          state.librarySkills = assets.skills;
+          state.libraryPlugins = assets.plugins;
+        } catch (error) {
+          state.library.error = `读取私有库失败：${messageOf(error)}`;
+        }
+      }
+    }
+
+    let effective = null;
+    const skills = await skillsService();
+    if (skills && typeof skills.snapshot === 'function') {
+      try {
+        const snapshot = await skills.snapshot({ cwd: ws.workspace });
+        effective = Array.isArray(snapshot?.skills) ? snapshot.skills : [];
+      } catch (error) {
+        state.effectiveError = `读取 DSH 实际生效技能失败：${messageOf(error)}`;
+      }
+    } else {
+      state.effectiveError = 'DSH 技能服务暂时不可用；本机技能只按目录扫描显示';
+    }
+
+    const localView = buildLocalSkillView({
+      home: env.home,
+      agentsHome: env.agentsHome,
+      projectRoot: ws.projectRoot,
+      workspace: ws.workspace,
+      effective,
+    });
+    state.effectiveAvailable = localView.effectiveAvailable;
+    state.localSkills = localView.items.map((item) => {
+      const match = item.valid
+        ? state.librarySkills.find((asset) => sameSkillLocation(item, asset))
+        : null;
+      let libraryState = 'local';
+      let diff = null;
+      if (!item.valid) libraryState = 'invalid';
+      else if (!item.managed) libraryState = 'read-only';
+      else if (match) {
+        diff = compareSkills(item, match);
+        libraryState = diff.equal ? 'synced' : 'different';
+        if (diff.equal) diff = null;
+      } else if (state.library.connected) {
+        libraryState = 'only-local';
+      }
+      return {
+        ...item,
+        canSave: Boolean(item.valid && item.managed && !item.readOnly),
+        libraryAssetId: match?.assetId ?? null,
+        libraryState,
+        diff,
+      };
+    });
+    state.librarySkills = state.librarySkills.map((asset) => {
+      if (!asset.valid) return asset;
+      const localMatch = state.localSkills.find((item) => sameSkillLocation(item, asset));
+      if (!localMatch) {
+        return {
+          ...asset,
+          libraryState: 'only-library',
+          installable: true,
+          targetScope: asset.scope,
+          otherProject: asset.scope === 'project' && asset.projectKey !== ws.projectKey,
+        };
+      }
+      const diff = compareSkills(localMatch, asset);
+      return {
+        ...asset,
+        libraryState: diff.equal ? 'synced' : 'different',
+        localDiff: diff.equal ? null : diff,
+        installable: true,
+        targetScope: asset.scope,
+        otherProject: asset.scope === 'project' && asset.projectKey !== ws.projectKey,
+      };
+    });
+
+    const localPlugins = await readLocalPlugins(env);
+    state.pluginError = localPlugins.error;
+    state.localPlugins = localPlugins.items.map((item) => {
+      const match = state.libraryPlugins.find((asset) => asset.valid && asset.name === item.name);
+      if (!match) {
+        return {
+          ...item,
+          libraryAssetId: null,
+          libraryState: state.library.connected ? 'only-local' : 'local',
+          diff: null,
+        };
+      }
+      let diff;
+      try {
+        const localDir = item.dir;
+        diff = localDir && fs.existsSync(localDir)
+          ? comparePluginDirsSafe(localDir, match.dir)
+          : null;
+      } catch {
+        diff = null;
+      }
+      const synced = sameHash(item.hash, match.hash);
+      return {
+        ...item,
+        libraryAssetId: match.assetId,
+        libraryState: synced ? 'synced' : 'different',
+        diff: synced ? null : diff,
+      };
+    });
+    state.libraryPlugins = state.libraryPlugins.map((asset) => {
+      if (!asset.valid) return asset;
+      const localMatch = state.localPlugins.find((item) => item.name === asset.name);
+      if (!localMatch) {
+        return { ...asset, libraryState: 'only-library', installable: true };
+      }
+      const synced = sameHash(localMatch.hash, asset.hash);
+      return {
+        ...asset,
+        libraryState: synced ? 'synced' : 'different',
+        localDiff: synced ? null : comparePluginDirsSafe(localMatch.dir, asset.dir),
+        installable: true,
+      };
+    });
+
+    return state;
+  }
+
+  function requireLibrary(env) {
+    const loaded = loadConfig(env);
+    if (loaded.error) throw new Error(loaded.error);
+    const config = loaded.config;
+    if (!config.repoDir) throw new Error('还没有连接私有库');
+    const validated = validateLibrary(config.repoDir);
+    if (!validated.ok) throw new Error(validated.error);
+    if (!isGitRepo(config.repoDir)) throw new Error('私有库目录还没有初始化 Git');
+    return { config, validated };
+  }
+
+  async function createLibrary({ dir, name, workspace } = {}) {
+    const env = environment();
+    const target = dir ? normalizeRepoDir(dir, env.home) : env.defaultRepoDir;
+    const cleanName = String(name ?? '').trim() || '我的个人库';
+    createLibrarySkeleton(target, { name: cleanName });
+    initGitRepo(target, DEFAULT_BRANCH);
+    let initialCommit = { committed: false, message: '' };
+    try {
+      initialCommit = commitAll(target, 'chore: 初始化个人库');
+    } catch (error) {
+      // Leave the skeleton in place so the person can configure Git and retry.
+      initialCommit = { committed: false, message: messageOf(error) };
+    }
+    writePersonalKitConfig({ home: env.home, stateDir: env.domainHome }, {
+      repoDir: target,
+      remote: '',
+      branch: DEFAULT_BRANCH,
+    });
+    return { repoDir: target, branch: DEFAULT_BRANCH, initialCommit };
+  }
+
+  async function cloneLibrary({ remote, dir, branch, workspace } = {}) {
+    const env = environment();
+    const url = validateRemote(remote);
+    const target = dir ? normalizeRepoDir(dir, env.home) : path.join(env.home, 'personal-kit');
+    const branchName = validateBranchName(branch || DEFAULT_BRANCH);
+    cloneRepo({ remote: url, dir: target, branch: branchName });
+    const validated = validateLibrary(target);
+    if (!validated.ok) throw new Error(`${validated.error}（已 clone，但不会把无效目录当作个人库）`);
+    const origin = gitOrigin(target) || url;
+    writePersonalKitConfig({ home: env.home, stateDir: env.domainHome }, {
+      repoDir: target,
+      remote: origin,
+      branch: branchName,
+    });
+    return { repoDir: target, branch: branchName };
+  }
+
+  async function useExisting({ dir, remote, branch } = {}) {
+    const env = environment();
+    const target = dir ? normalizeRepoDir(dir, env.home) : env.defaultRepoDir;
+    const validated = validateLibrary(target);
+    if (!validated.ok) throw new Error(validated.error);
+    if (!isGitRepo(target)) initGitRepo(target, branch || DEFAULT_BRANCH);
+    let url = String(remote ?? '').trim();
+    if (url) {
+      url = validateRemote(url);
+      addRemote(target, url);
+    } else {
+      url = gitOrigin(target);
+    }
+    const branchName = validateBranchName(branch || DEFAULT_BRANCH);
+    writePersonalKitConfig({ home: env.home, stateDir: env.domainHome }, {
+      repoDir: target,
+      remote: url,
+      branch: branchName,
+    });
+    return { repoDir: target, branch: branchName };
+  }
+
+  async function attachRemote({ remote, branch } = {}) {
+    const env = environment();
+    const { config } = requireLibrary(env);
+    const url = validateRemote(remote);
+    const branchName = validateBranchName(branch || config.branch || DEFAULT_BRANCH);
+    addRemote(config.repoDir, url);
+    writePersonalKitConfig({ home: env.home, stateDir: env.domainHome }, { ...config, remote: url, branch: branchName });
+    let pushed = false;
+    let pushMessage = '已连接远端';
+    try {
+      if (isGitRepo(config.repoDir)) {
+        // Push only the current committed state. A non-fast-forward push stays
+        // intact locally and is reported to the user for an explicit pull.
+        pushBranch(config.repoDir, branchName);
+        pushed = true;
+        pushMessage = '已连接远端并推送当前分支';
+      }
+    } catch (error) {
+      pushMessage = `已保存远端地址，但首次推送未完成：${messageOf(error)}`;
+      if (isGitRepo(config.repoDir)) {
+        try {
+          fetchOrigin(config.repoDir, branchName);
+        } catch {
+          // Keep the original push error as the useful message for the UI.
+        }
+      }
+    }
+    return { repoDir: config.repoDir, branch: branchName, pushed, message: pushMessage };
+  }
+
+  async function syncLibrary() {
+    const env = environment();
+    const { config } = requireLibrary(env);
+    if (!config.remote && !gitOrigin(config.repoDir)) throw new Error('还没有配置远端地址');
+    fetchOrigin(config.repoDir, config.branch || DEFAULT_BRANCH);
+    const result = fastForward(config.repoDir, config.branch || DEFAULT_BRANCH);
+    return result;
+  }
+
+  async function saveSkill({ localId, workspace, message } = {}) {
+    const env = environment();
+    const { config } = requireLibrary(env);
+    const ws = workspaceInfo(workspace);
+    const effective = await readEffectiveSkills(ws.workspace);
+    const { items } = buildLocalSkillView({
+      home: env.home,
+      agentsHome: env.agentsHome,
+      projectRoot: ws.projectRoot,
+      workspace: ws.workspace,
+      effective,
+    });
+    const local = items.find((item) => item.localId === localId);
+    if (!local) throw new Error('找不到要保存的本机技能（可能刚被改动，请刷新后重试）');
+    if (!local.valid) throw new Error(`技能无效，不能存入：${local.errors.join('；')}`);
+    if (!local.managed || local.readOnly) throw new Error('这个技能位于只读技能根，不能由本工具直接修改');
+    validateLibrarySkillName(local);
+    const projectKey = local.scope === 'project'
+      ? projectKeyForWorkspace(local.projectRoot || ws.projectRoot)
+      : null;
+    const root = local.scope === 'global'
+      ? path.join(config.repoDir, 'skills')
+      : path.join(config.repoDir, 'projects', projectKey, 'skills');
+    const targetDir = path.join(root, local.name);
+    const oldFlat = path.join(root, `${local.name}.md`);
+    const touched = [];
+    if (fs.existsSync(targetDir)) {
+      const backup = backupDirectory(targetDir, env.backupRoot, { prefix: `skill-${local.name}` });
+      fs.rmSync(targetDir, { recursive: true, force: true });
+      touched.push(path.relative(config.repoDir, targetDir));
+      if (backup) touched.push(path.relative(config.repoDir, targetDir));
+    }
+    if (fs.existsSync(oldFlat)) {
+      backupFile(oldFlat, env.backupRoot, { prefix: `skill-${local.name}` });
+      fs.rmSync(oldFlat, { force: true });
+      touched.push(path.relative(config.repoDir, oldFlat));
+    }
+    if (local.kind === 'flat') copyFlatSkill(local.skillPath, targetDir);
+    else copyTree(local.skillPath, targetDir);
+    touched.push(path.relative(config.repoDir, targetDir));
+    const relative = [...new Set(touched.map((p) => toPosix(p)))];
+    const commit = commitPaths(
+      config.repoDir,
+      relative,
+      cleanMessage(message, `chore: 保存技能 ${local.name}`),
+    );
+    let pushed = false;
+    let pushError = null;
+    if (commit.committed && (config.remote || gitOrigin(config.repoDir))) {
+      try {
+        pushBranch(config.repoDir, config.branch || DEFAULT_BRANCH);
+        pushed = true;
+      } catch (error) {
+        pushError = messageOf(error);
+      }
+    }
+    return {
+      kind: 'skill',
+      name: local.name,
+      target: toPosix(path.relative(config.repoDir, targetDir)),
+      commit,
+      pushed,
+      pushError,
+    };
+  }
+
+  async function readEffectiveSkills(workspace) {
+    const skills = await skillsService();
+    if (!skills || typeof skills.snapshot !== 'function') return null;
+    try {
+      const snapshot = await skills.snapshot({ cwd: workspace });
+      return Array.isArray(snapshot?.skills) ? snapshot.skills : [];
+    } catch {
+      return null;
+    }
+  }
+
+  async function installSkill({ assetId, targetScope, workspace, projectRoot: wantedProjectRoot } = {}) {
+    const env = environment();
+    const { config } = requireLibrary(env);
+    const ws = workspaceInfo(workspace);
+    const asset = scanLibrarySkills(config.repoDir).find((item) => item.assetId === assetId);
+    if (!asset) throw new Error('私有库里找不到这个技能');
+    if (!asset.valid) throw new Error(`技能无效，不能安装：${asset.errors.join('；')}`);
+    validateLibrarySkillName(asset);
+    if (targetScope !== 'global' && targetScope !== 'project') throw new Error('安装目标只能是全局或当前项目');
+    let root;
+    let displayRoot;
+    if (targetScope === 'global') {
+      root = path.join(env.home, 'skills');
+      displayRoot = '全局 ~/.dsh/skills';
+    } else {
+      const projectRoot = wantedProjectRoot ? path.resolve(wantedProjectRoot) : ws.projectRoot;
+      root = path.join(projectRoot, '.dsh', 'skills');
+      displayRoot = `当前项目 ${path.basename(projectRoot)}/.dsh/skills`;
+    }
+    const targetDir = path.join(root, asset.name);
+    const oldFlat = path.join(root, `${asset.name}.md`);
+    const backups = [];
+    if (fs.existsSync(targetDir)) {
+      const backup = backupDirectory(targetDir, env.backupRoot, { prefix: `skill-${asset.name}` });
+      if (backup) backups.push(backup);
+      fs.rmSync(targetDir, { recursive: true, force: true });
+    }
+    if (fs.existsSync(oldFlat)) {
+      const backup = backupFile(oldFlat, env.backupRoot, { prefix: `skill-${asset.name}` });
+      if (backup) backups.push(backup);
+      fs.rmSync(oldFlat, { force: true });
+    }
+    if (asset.kind === 'flat') copyFlatSkill(asset.file, targetDir);
+    else copyTree(asset.skillPath, targetDir);
+    return {
+      kind: 'skill',
+      name: asset.name,
+      targetScope,
+      targetDir,
+      displayRoot,
+      backups,
+    };
+  }
+
+  async function savePlugin({ name, message } = {}) {
+    const env = environment();
+    const { config } = requireLibrary(env);
+    if (!name) throw new Error('缺少插件包名');
+    if (!env.profileDir) throw new Error('不知道当前 DSH profile 的目录');
+    const srcDir = installedPluginDir(env.profileDir, name);
+    const meta = readPluginPackage(srcDir);
+    if (!meta.valid) throw new Error(`本机已装插件缺少可用包：${meta.errors.join('；')}`);
+    if (!meta.packageJson?.dsh?.bundle?.patch) {
+      throw new Error('这个包不是 DSH bundle 插件（缺少 dsh.bundle.patch），v0.1.0 只保存可装回的插件包');
+    }
+    const targetDir = pluginAssetDir(config.repoDir, name);
+    const backups = [];
+    if (fs.existsSync(targetDir)) {
+      const backup = backupDirectory(targetDir, env.backupRoot, { prefix: `plugin-${name.replace(/[@/]/gu, '-')}` });
+      if (backup) backups.push(backup);
+    }
+    const snapshot = snapshotPluginToDir(srcDir, targetDir, name);
+    const relative = toPosix(path.relative(config.repoDir, targetDir));
+    const commit = commitPaths(
+      config.repoDir,
+      [relative],
+      cleanMessage(message, `chore: 保存插件 ${name}`),
+    );
+    let pushed = false;
+    let pushError = null;
+    if (commit.committed && (config.remote || gitOrigin(config.repoDir))) {
+      try {
+        pushBranch(config.repoDir, config.branch || DEFAULT_BRANCH);
+        pushed = true;
+      } catch (error) {
+        pushError = messageOf(error);
+      }
+    }
+    return {
+      kind: 'plugin',
+      name,
+      version: meta.version,
+      target: relative,
+      fileCount: snapshot.files.length,
+      skipped: snapshot.skipped,
+      backups,
+      commit,
+      pushed,
+      pushError,
+    };
+  }
+
+  async function installPlugin({ assetId, workspace } = {}) {
+    const env = environment();
+    const { config } = requireLibrary(env);
+    const asset = scanLibraryPlugins(config.repoDir).find((item) => item.assetId === assetId);
+    if (!asset) throw new Error('私有库里找不到这个插件');
+    if (!asset.valid) throw new Error(`插件快照无效：${asset.errors.join('；')}`);
+    const manager = await pluginManager();
+    if (!manager || typeof manager.installBundle !== 'function') {
+      throw new Error('DSH 插件管理器暂时不可用，无法安装插件');
+    }
+    const result = await manager.installBundle(asset.dir, {
+      enabled: true,
+      expected: { name: asset.name, version: asset.version },
+    });
+    return {
+      kind: 'plugin',
+      name: asset.name,
+      version: asset.version,
+      install: result,
+    };
+  }
+
+  return {
+    environment,
+    getState,
+    createLibrary,
+    cloneLibrary,
+    useExisting,
+    attachRemote,
+    syncLibrary,
+    saveSkill,
+    installSkill,
+    savePlugin,
+    installPlugin,
+  };
+}
+
+function comparePluginDirsSafe(localDir, libraryDir) {
+  try {
+    return comparePluginDirsLocal(localDir, libraryDir);
+  } catch {
+    return null;
+  }
+}
+
+function comparePluginDirsLocal(localDir, libraryDir) {
+  return comparePluginDirs(localDir, libraryDir);
+}

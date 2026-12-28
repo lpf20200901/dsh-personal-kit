@@ -1,0 +1,7 @@
+# dsh-personal-kit bundle patch.
+# The insert block is required: a bare entry would try to modify a missing row
+# and the plugin would silently stay unloaded.
+- insert:
+    - id: dsh-personal-kit
+      name: dsh-personal-kit
+      config: {}

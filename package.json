@@ -1,0 +1,63 @@
+{
+  "name": "dsh-personal-kit",
+  "version": "0.1.0",
+  "description": "A private Git-backed library for your skills and DSH plugin snapshots: one catalog, install on demand. Inspired by the UX of dsh-skills-manager and dsh-skillpie; independent implementation, no affiliation.",
+  "type": "module",
+  "main": "./src/host/index.mjs",
+  "exports": {
+    ".": "./src/host/index.mjs",
+    "./client": "./client/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "dsh-personal-kit": "./bin/dsh-personal-kit.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "client",
+    "docs",
+    "cordis.patch.yml",
+    "README.md",
+    "README.en.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  },
+  "engines": {
+    "node": ">=20",
+    "dsh": ">=0.2.3"
+  },
+  "scripts": {
+    "test": "node --check src/host/index.mjs && node --check src/host/service.mjs && node --check client/client.js && node --check bin/dsh-personal-kit.mjs && node test/run-tests.mjs",
+    "test:core": "node test/run-tests.mjs --core"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "skills",
+    "plugins",
+    "private-library",
+    "git"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.2",
+    "@deepseek-ai/dsh": ">=0.2.3"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/cordis": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh": {
+      "optional": true
+    }
+  }
+}
