@@ -18,7 +18,7 @@
 
 ### 做
 
-- 「设置 → 个人技能」：独立的本机技能管理器，读取本机文件与 DSH 的技能状态，但**不依赖个人库配置**。三个标签：全局技能（全局根与其他本机只读根）、项目技能（当前项目 `.dsh/skills` 与 `.agents/skills`）、回收站（本机回收站）。显示生效状态、来源、覆盖关系、无效原因与只读原因；可管理根里的单个技能可移入回收站，并可恢复或彻底删除。
+- 「设置 → 个人技能」：独立的本机技能管理器，读取本机文件与 DSH 的技能状态，但**不依赖个人库配置**。三个标签：全局技能（全局根与其他本机只读根）、项目技能（当前项目 `.dsh/skills` 与 `.agents/skills`）、回收站（本机回收站）。显示生效状态、来源、覆盖关系、无效原因与只读原因；列表顶部有本机技能、DSH 生效中、被覆盖/未识别、诊断异常统计；支持状态筛选、按来源根分组折叠与按名称/描述/路径搜索。可管理根里的单个技能可移入回收站，并可恢复或彻底删除。
 - 技能双向（在个人库侧栏）：本机 → 个人库（全局 / 项目范围），个人库 → 本机（全局 / 当前项目）。覆盖前备份。
 - 个人库侧栏：浏览库内技能与插件快照；浏览本机技能与已装 DSH bundle 插件；保存与安装技能/插件。
 - 私有仓库创建、克隆、连接已有目录、绑定远端、手动刷新（fast-forward）。
@@ -115,7 +115,7 @@ test/            零依赖测试（core / integration 两组）
 - **宿主入口**：`src/host/index.mjs`。通过 `ctx.inject(['connection'], ...)` 等连接服务就绪后，用 `connection.fetch.register({ path: '/api/dsh-personal-kit/rpc', methods: ['POST'], requestBody: 'buffered', ... })` 注册一个需要 DSH 会话鉴权的同源路由。没有自写的 loopback/header 鉴权，也不使用 `webServer.register`。
 - **RPC**：只接受 `{ type, payload }`，类型：`state`、`create-library`、`clone-library`、`use-existing`、`attach-remote`、`sync-library`、`save-skill`、`install-skill`、`save-plugin`、`install-plugin`、`local-skills`、`trash-local-skill`、`restore-trash-entry`、`purge-trash-entry`。成功返回 `{ ok: true, result }`，失败返回 `{ ok: false, error: { message, code? } }`。
 - **服务层**：`createPersonalKitService({ home, git, ... })` 可注入临时目录与假服务测试，不依赖正在运行的 DSH。
-- **客户端**：由宿主 `package.json` 的 `dsh.client` 声明；纯 Web，手写插件工厂，不引入 React 构建。注册 `settings.section`（设置 → 个人技能）与 `sidebar.panellist` + keyed `main`（侧栏 → 个人库）两个入口。设置页使用独立的 `PersonalSkillsSection`，只调用 `local-skills` / 回收站 4 个 RPC；没有个人库/本机资产标签、安装目标切换或存入库入口。侧栏才负责个人库、存入库、插件快照和远端。视图在 JS 里全是 React `createElement`，无 `dangerouslySetInnerHTML`。
+- **客户端**：由宿主 `package.json` 的 `dsh.client` 声明；纯 Web，手写插件工厂，不引入 React 构建。注册 `settings.section`（设置 → 个人技能）与 `sidebar.panellist` + keyed `main`（侧栏 → 个人库）两个入口。设置页使用独立的 `PersonalSkillsSection`，只调用 `local-skills` / 回收站 4 个 RPC；没有个人库/本机资产标签、安装目标切换或存入库入口。技能列表按来源根分组折叠，组内显示生效徽标；顶部是四个统计格，下方是状态筛选与搜索。侧栏才负责个人库、存入库、插件快照和远端。视图在 JS 里全是 React `createElement`，无 `dangerouslySetInnerHTML`。
 - **错误策略**：所有写操作失败时不留下半写目标；能回滚的做备份/清理；返回错误让 UI 显示，而不是静默改用未请求的目录或默认值。
 
 ## 7. 安全与隐私

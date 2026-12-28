@@ -1015,6 +1015,8 @@ window.__ModuleLoader__.load({
       const [notice, setNotice] = useState(null);
       const [tab, setTab] = useState('global');
       const [query, setQuery] = useState('');
+      const [statusFilter, setStatusFilter] = useState('all');
+      const [collapsedGroups, setCollapsedGroups] = useState({});
       const [modal, setModal] = useState(null);
       const [reloadToken, setReloadToken] = useState(0);
 
@@ -1061,6 +1063,8 @@ window.__ModuleLoader__.load({
         setNotice(null);
         setModal(null);
         setTab('global');
+        setStatusFilter('all');
+        setCollapsedGroups({});
       }
 
       function ask(config) {
@@ -1132,23 +1136,42 @@ window.__ModuleLoader__.load({
         });
       }
 
+      const stats = useMemo(() => {
+        const all = data?.localSkills || [];
+        const effectiveAvailable = data?.effectiveAvailable !== false;
+        return {
+          total: all.length,
+          effective: effectiveAvailable ? all.filter((item) => item.status === 'effective').length : '—',
+          inactive: effectiveAvailable
+            ? all.filter((item) => item.status === 'overridden' || item.status === 'not-discovered').length
+            : '—',
+          invalid: all.filter((item) => item.valid === false).length,
+        };
+      }, [data]);
+
       const groups = useMemo(() => {
         const keyword = query.trim().toLowerCase();
         function matches(...parts) {
           if (!keyword) return true;
           return parts.filter(Boolean).join(' ').toLowerCase().includes(keyword);
         }
+        function statusMatches(item) {
+          if (data?.effectiveAvailable === false) return true;
+          return statusFilter === 'all' || item.status === statusFilter;
+        }
         const skills = data?.localSkills || [];
         return {
           global: skills.filter((item) => (item.scope === 'global' || item.scope === 'other')
+            && statusMatches(item)
             && matches(item.name, item.description, item.origin, item.path, item.projectRoot)),
           project: skills.filter((item) => item.scope === 'project'
+            && statusMatches(item)
             && matches(item.name, item.description, item.origin, item.path, item.projectRoot)),
           trash: (data?.trash || []).filter((entry) => matches(
             entry.name, entry.description, entry.origin, entry.originalPath, entry.scope,
           )),
         };
-      }, [data, query]);
+      }, [data, query, statusFilter]);
 
       if (loading && !data) {
         return h('div', { className: 'dpk-root' },
@@ -1214,11 +1237,7 @@ window.__ModuleLoader__.load({
         return h(AssetRow, {
           key: item.localId,
           title: `${label}${item.version ? ` @${item.version}` : ''}`,
-          badges: [
-            badge(item.scope === 'other' ? '其他根' : roleName(item.scope), 'muted'),
-            item.valid === false ? badge('无效', 'error') : statusBadge(item),
-            !item.managed || item.readOnly ? badge('只读', 'muted') : null,
-          ],
+          badges: [statusBadge(item)],
           actions: canTrash
             ? h('button', {
                 type: 'button',
@@ -1227,9 +1246,9 @@ window.__ModuleLoader__.load({
                 onClick: () => askTrash(item),
               }, '移入回收站…')
             : null,
-        },
+          },
           item.description ? h('div', { className: 'dpk-row-subtitle' }, item.description) : null,
-          h('div', { className: 'dpk-row-meta' }, `${item.origin}${item.path ? ` · ${item.path}` : ''}`),
+          item.path ? h('div', { className: 'dpk-row-meta' }, item.path) : null,
           item.valid === false ? h('div', { className: 'dpk-errors' }, (item.errors || []).join('；')) : null,
           item.status === 'overridden' && item.effectivePath
             ? h('div', { className: 'dpk-row-meta' }, `实际生效副本：${item.effectivePath}`)
@@ -1266,7 +1285,64 @@ window.__ModuleLoader__.load({
         const emptyText = tab === 'global' ? '没有发现全局技能。' : '当前项目没有发现项目技能。';
         list = items.length === 0
           ? h('div', { className: 'dpk-empty' }, query ? '没有匹配的技能。' : emptyText)
-          : items.map(skillRow);
+          : (() => {
+              const sourceGroups = new Map();
+              for (const item of items) {
+                const rootKey = item.rootKey || 'unknown';
+                const key = rootKey === 'external' ? `external:${item.origin || ''}` : rootKey;
+                if (!sourceGroups.has(key)) {
+                  sourceGroups.set(key, {
+                    key,
+                    rootKey,
+                    title: item.origin || '其他来源',
+                    path: item.root || '',
+                    readOnly: true,
+                    items: [],
+                  });
+                }
+                const group = sourceGroups.get(key);
+                group.items.push(item);
+                if (!item.readOnly) group.readOnly = false;
+              }
+              const rootOrder = {
+                'project-dsh': 0,
+                'project-agents': 1,
+                'user-dsh': 2,
+                'user-agents': 3,
+                external: 4,
+              };
+              return [...sourceGroups.values()]
+                .sort((a, b) => (rootOrder[a.rootKey] ?? 9) - (rootOrder[b.rootKey] ?? 9)
+                  || a.title.localeCompare(b.title))
+                .map((group) => {
+                  const collapsed = collapsedGroups[group.key] === true;
+                  return h('div', { className: 'dpk-source-group', key: group.key },
+                    h('div', { className: 'dpk-source-head' },
+                      h('button', {
+                        type: 'button',
+                        className: 'dpk-group-toggle',
+                        'aria-expanded': !collapsed,
+                        'aria-label': `${collapsed ? '展开' : '收起'} ${group.title}`,
+                        title: collapsed ? '展开来源' : '收起来源',
+                        onClick: () => setCollapsedGroups((previous) => ({
+                          ...previous,
+                          [group.key]: !previous[group.key],
+                        })),
+                      }, collapsed ? '▸' : '▾'),
+                      h('span', { className: 'dpk-source-title' }, group.title),
+                      h('span', { className: 'dpk-count' }, group.items.length),
+                      group.readOnly ? badge('只读', 'muted') : null,
+                      h('span', {
+                        className: 'dpk-source-path',
+                        title: group.path || group.title,
+                      }, group.path || 'DSH 提供'),
+                    ),
+                    collapsed
+                      ? null
+                      : h('div', { className: 'dpk-source-body' }, ...group.items.map(skillRow)),
+                  );
+                });
+            })();
       }
 
       return h('div', { className: 'dpk-root' },
@@ -1307,7 +1383,44 @@ window.__ModuleLoader__.load({
               '回收站', h('span', { className: 'dpk-count' }, data.trash?.length || 0)),
           ),
 
+          h('div', { className: 'dpk-stats', 'aria-label': '本机技能概览' },
+            h('div', { className: 'dpk-stat' },
+              h('div', { className: 'dpk-stat-value' }, stats.total),
+              h('div', { className: 'dpk-stat-label' }, '本机技能'),
+            ),
+            h('div', { className: 'dpk-stat' },
+              h('div', { className: 'dpk-stat-value' }, stats.effective),
+              h('div', { className: 'dpk-stat-label' }, 'DSH 生效中'),
+            ),
+            h('div', { className: 'dpk-stat' },
+              h('div', { className: 'dpk-stat-value' }, stats.inactive),
+              h('div', { className: 'dpk-stat-label' }, '被覆盖 / 未识别'),
+            ),
+            h('div', { className: `dpk-stat${stats.invalid ? ' dpk-stat-warn' : ''}` },
+              h('div', { className: 'dpk-stat-value' }, stats.invalid),
+              h('div', { className: 'dpk-stat-label' }, '诊断异常'),
+            ),
+          ),
+
           h('div', { className: 'dpk-toolbar' },
+            tab !== 'trash'
+              ? h('select', {
+                  className: 'dpk-select dpk-status-select',
+                  value: statusFilter,
+                  'aria-label': '按 DSH 生效状态筛选',
+                  disabled: data.effectiveAvailable === false,
+                  title: data.effectiveAvailable === false
+                    ? 'DSH 技能快照不可用，无法按生效状态筛选'
+                    : '按 DSH 当前生效快照筛选',
+                  onChange: (event) => setStatusFilter(event.target.value),
+                },
+                h('option', { value: 'all' }, '全部状态'),
+                h('option', { value: 'effective' }, 'DSH 生效中'),
+                h('option', { value: 'overridden' }, '被优先级覆盖'),
+                h('option', { value: 'not-discovered' }, 'DSH 未识别'),
+                h('option', { value: 'invalid' }, '无效'),
+              )
+              : null,
             h('input', {
               className: 'dpk-input dpk-search',
               type: 'search',
@@ -1318,16 +1431,12 @@ window.__ModuleLoader__.load({
           ),
 
           h('div', { className: 'dpk-stack' },
-            h('div', { className: 'dpk-section-head' },
-              h('h3', { className: 'dpk-subheading' },
-                tab === 'global' ? '全局技能' : (tab === 'project' ? '项目技能' : '回收站')),
-              h('span', { className: 'dpk-muted dpk-small' },
-                tab === 'global'
-                  ? '全局根与其他本机根里实际存在的技能；只读根会标出'
-                  : (tab === 'project'
-                    ? '当前项目 .dsh/skills 与 .agents/skills 里实际存在的技能'
-                    : '只在本机；恢复时不会覆盖原位置已有的同名技能')),
-            ),
+            tab === 'trash'
+              ? h('div', { className: 'dpk-section-head' },
+                  h('h3', { className: 'dpk-subheading' }, '回收站'),
+                  h('span', { className: 'dpk-muted dpk-small' }, '只在本机；恢复时不会覆盖原位置已有的同名技能'),
+                )
+              : null,
             list,
           ),
 
@@ -1407,12 +1516,20 @@ window.__ModuleLoader__.load({
       .dpk-inline-form { margin-top:10px; padding-top:10px; border-top:1px dashed var(--dsw-alias-border-l1); display:flex; flex-wrap:wrap; gap:8px; align-items:flex-end; }
       .dpk-grow { flex:1; min-width:200px; }
       .dpk-help-inline { flex-basis:100%; font-size:11px; color:var(--dsw-alias-label-secondary); }
-      .dpk-tabs { display:flex; gap:2px; border-bottom:1px solid var(--dsw-alias-border-l1); margin-top:12px; }
-      .dpk-tab { background:transparent; border:0; border-bottom:2px solid transparent; color:var(--dsw-alias-label-secondary); padding:7px 10px; font:inherit; font-size:12px; cursor:pointer; border-radius:6px 6px 0 0; }
+      .dpk-tabs { display:flex; gap:2px; padding:3px; border:1px solid var(--dsw-alias-border-l1); border-radius:10px; margin-top:12px; background:var(--dsw-alias-bg-layer-1); }
+      .dpk-tab { flex:1; min-width:0; display:inline-flex; align-items:center; justify-content:center; gap:4px; background:transparent; border:0; color:var(--dsw-alias-label-secondary); padding:6px 8px; font:inherit; font-size:12px; cursor:pointer; border-radius:7px; white-space:nowrap; }
       .dpk-tab:hover { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-label-primary); }
-      .dpk-tab-active { color:var(--dsw-alias-label-primary); border-bottom-color:var(--dsw-alias-brand-primary); font-weight:600; }
+      .dpk-tab-active { color:var(--dsw-alias-label-primary); background:var(--dsw-alias-bg-base); box-shadow:0 0 0 1px var(--dsw-alias-border-l2); font-weight:600; }
+      .dpk-tab .dpk-count { margin-left:0; }
       .dpk-count { display:inline-block; margin-left:4px; min-width:16px; padding:0 4px; border-radius:999px; background:var(--dsw-alias-bg-layer-2); font-size:10px; text-align:center; color:var(--dsw-alias-label-secondary); }
+      .dpk-stats { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); margin:10px 0 0; border:1px solid var(--dsw-alias-border-l1); border-radius:10px; overflow:hidden; background:var(--dsw-alias-bg-layer-1); }
+      .dpk-stat { min-width:0; padding:7px 10px; }
+      .dpk-stat + .dpk-stat { border-left:1px solid var(--dsw-alias-border-l1); }
+      .dpk-stat-value { font-size:16px; line-height:1.25; font-weight:650; font-variant-numeric:tabular-nums; }
+      .dpk-stat-label { margin-top:1px; font-size:10px; color:var(--dsw-alias-label-secondary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .dpk-stat-warn .dpk-stat-value { color:var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary)); }
       .dpk-toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:10px 0 12px; }
+      .dpk-status-select { flex:0 0 auto; width:auto; min-width:106px; max-width:170px; }
       .dpk-search { flex:1; min-width:150px; }
       .dpk-target { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
       .dpk-target-label { font-size:11px; color:var(--dsw-alias-label-secondary); white-space:nowrap; }
@@ -1434,6 +1551,17 @@ window.__ModuleLoader__.load({
       .dpk-diff-inline { color:var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary)); }
       .dpk-errors { margin-top:4px; color:var(--dsw-alias-state-error-primary); font-size:10px; overflow-wrap:anywhere; }
       .dpk-row-actions { display:flex; align-items:flex-start; flex-shrink:0; }
+      .dpk-source-group { border:1px solid var(--dsw-alias-border-l1); border-radius:10px; overflow:hidden; background:var(--dsw-alias-bg-layer-1); }
+      .dpk-source-head { display:flex; align-items:center; gap:6px; padding:7px 9px; min-width:0; }
+      .dpk-group-toggle { border:0; background:transparent; color:var(--dsw-alias-label-secondary); cursor:pointer; font:inherit; font-size:12px; line-height:1; padding:2px 4px; border-radius:5px; flex:0 0 auto; }
+      .dpk-group-toggle:hover { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-label-primary); }
+      .dpk-source-title { font-weight:600; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+      .dpk-source-head .dpk-count { margin-left:0; flex:0 0 auto; }
+      .dpk-source-path { flex:1; min-width:70px; text-align:right; font-size:10px; color:var(--dsw-alias-label-tertiary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .dpk-source-body { border-top:1px solid var(--dsw-alias-border-l1); }
+      .dpk-source-body .dpk-row { border:0; border-radius:0; background:transparent; padding:9px 10px; }
+      .dpk-source-body .dpk-row + .dpk-row { border-top:1px solid var(--dsw-alias-border-l1); }
+      .dpk-source-body .dpk-row:hover { background:var(--dsw-alias-bg-layer-2); border-color:transparent; }
       .dpk-empty { color:var(--dsw-alias-label-secondary); font-size:12px; padding:14px 10px; text-align:center; border:1px dashed var(--dsw-alias-border-l1); border-radius:10px; }
       .dpk-notice { display:flex; gap:8px; align-items:flex-start; padding:7px 9px; border-radius:8px; margin:0 0 8px; font-size:12px; overflow-wrap:anywhere; }
       .dpk-notice-ok { background:var(--dsw-alias-state-success-tertiary); color:var(--dsw-alias-state-success-primary); }
@@ -1447,7 +1575,16 @@ window.__ModuleLoader__.load({
       .dpk-modal-line { font-size:12px; color:var(--dsw-alias-label-secondary); overflow-wrap:anywhere; white-space:pre-wrap; }
       .dpk-modal-actions { display:flex; justify-content:flex-end; gap:6px; }
       .dpk-footnote { margin-top:16px; font-size:10px; color:var(--dsw-alias-label-tertiary); line-height:1.5; }
-      @media (max-width:620px) { .dpk-row { flex-direction:column; } .dpk-row-actions { align-self:flex-end; } .dpk-top { flex-wrap:wrap; } }
+      @media (max-width:620px) {
+        .dpk-row { flex-direction:column; }
+        .dpk-row-actions { align-self:flex-end; }
+        .dpk-top { flex-wrap:wrap; }
+        .dpk-stats { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+        .dpk-stat:nth-child(3) { border-left:0; }
+        .dpk-stat:nth-child(n+3) { border-top:1px solid var(--dsw-alias-border-l1); }
+        .dpk-source-path { display:none; }
+        .dpk-tab { padding:6px 4px; font-size:11px; }
+      }
     `;
 
     function PersonalKitPanelRoot() {

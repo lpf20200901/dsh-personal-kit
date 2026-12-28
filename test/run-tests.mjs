@@ -923,6 +923,12 @@ test('client and manifest: expected slot/route declarations, no prebuilt depende
   assert.match(client, /全局技能/);
   assert.match(client, /项目技能/);
   assert.match(client, /移入回收站/);
+  for (const label of ['全部状态', 'DSH 生效中', '被优先级覆盖', 'DSH 未识别', '诊断异常']) {
+    assert.match(settingsClient, new RegExp(label), `personal skills should expose ${label}`);
+  }
+  for (const marker of ['dpk-stats', 'dpk-source-group', 'collapsedGroups', 'const sourceGroups = new Map']) {
+    assert.equal(settingsClient.includes(marker), true, `personal skills should include ${marker}`);
+  }
   assert.match(client, /api\/dsh-personal-kit\/rpc/);
   assert.match(host, /connection\.fetch\.register/);
   assert.match(host, /case 'local-skills'/);
