@@ -114,7 +114,7 @@ test/            零依赖测试（core / integration 两组）
 ## 7. 安全与隐私
 
 - 不读、不写访问令牌；不把 remote URL 中的 userinfo 写入配置；拒绝 `https://user:pass@host/...` 形式的地址。
-- 复制函数跳过 `node_modules`、`.git` 等依赖/版本库目录、缓存目录、符号链接与常见凭据文件名（`.env*`、`.npmrc`、私钥、证书等）。仍提醒用户检查预览。
+- 复制函数跳过 `node_modules`、`.git` 等依赖/版本库目录、缓存目录、符号链接与常见凭据文件名（`.env*`、`.npmrc`、私钥、证书等）。技能扫描也不跟随技能目录或其中 `SKILL.md` 的符号链接，遇到时标为无效而不是读取目标。仍提醒用户检查预览。
 - 个人库本身不做「是否 private」的在线验证（README 明确提示）。
 - 插件安装只走官方 pluginManager，不直接写 profile 的 node_modules、package.json 或 cordis.patch.yml。
 - UI 不显示 token/绝对 home 路径以外的凭据；操作前有预览。

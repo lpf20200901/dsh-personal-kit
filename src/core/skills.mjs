@@ -157,6 +157,24 @@ export function readSkillAt(skillPath) {
     };
   }
   const id = kind === 'dir' ? path.basename(skillPath) : path.basename(skillPath).replace(/\.md$/i, '');
+  try {
+    if (fs.lstatSync(file).isSymbolicLink()) {
+      return {
+        id,
+        name: null,
+        description: '',
+        whenToUse: '',
+        valid: false,
+        errors: ['不跟随符号链接技能文件'],
+        skillPath,
+        file,
+        kind: 'symlink',
+        invocation: { userInvocable: true, modelInvocable: true },
+      };
+    }
+  } catch {
+    // 缺失或不可读的情况交给下面 readFileSync 的原错误分支处理。
+  }
   let text;
   try {
     text = fs.readFileSync(file, 'utf8');

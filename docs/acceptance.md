@@ -65,8 +65,10 @@
 
 已通过：
 
-- 自动化：`node test/run-tests.mjs` **16 passed / 0 failed**，`--core` **11 passed / 0 failed**；
+- 自动化：`node test/run-tests.mjs` **17 passed / 0 failed**，`--core` **12 passed / 0 failed**；
   `node --check` 检查全部入口文件通过。Git 用例须完全权限（沙箱下 Git 子进程会 EPERM）。
+- 安全加固：`skills` 技能目录内的 `SKILL.md` 若是符号链接也明确拒绝并标为无效，不能借它读取目录外文件；
+  新回归用例通过（Windows 本机无创建文件符号链接的权限，用 `lstat` 分支桩验证）。
 - 安装与加载：官方 `plugin_manager` 安装成功；侧栏出现「个人库」并能打开面板。
 - 设置页：账号菜单 → 设置 → 个人技能能打开，显示版本、项目上下文与入库入口；未见控制台异常。
 - 新建本地库：在设置页填入临时目录和库名，预览确认后提示

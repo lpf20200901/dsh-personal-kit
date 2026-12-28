@@ -201,6 +201,27 @@ test('skills: scan directory and flat forms, reject malformed skills', () => wit
   assert.equal(readSkillAt(path.join(root, 'absent')).valid, false);
 }));
 
+test('skills: rejects a SKILL.md symlink inside a skill directory', () => withTemp(async (root) => {
+  const skillDir = path.join(root, 'skills', 'linked-skill');
+  writeSkill(skillDir, { name: 'linked-skill', description: 'looks valid' });
+  const manifest = path.join(skillDir, 'SKILL.md');
+  const realLstat = fs.lstatSync;
+  fs.lstatSync = function (value, ...args) {
+    if (path.resolve(value) === manifest) return { isSymbolicLink: () => true };
+    return realLstat.call(fs, value, ...args);
+  };
+  try {
+    const read = readSkillAt(skillDir);
+    assert.equal(read.valid, false);
+    assert.equal(read.kind, 'symlink');
+    assert.equal(read.errors.includes('不跟随符号链接技能文件'), true);
+    const scan = scanSkillRoot(path.join(root, 'skills'));
+    assert.equal(scan.skills[0].valid, false);
+  } finally {
+    fs.lstatSync = realLstat;
+  }
+}));
+
 test('skills: root precedence and effective status', () => withTemp(async (root) => {
   const home = path.join(root, 'home');
   const agents = path.join(root, 'agents');
