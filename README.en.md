@@ -6,8 +6,8 @@ This is **v0.1.0 local development** (same feature scope as the future v1.0.0). 
 
 ## What v0.1.0 does
 
-- **Settings → Personal skills**: list local skills per global/project scope, show effective status, origin, shadowing and invalid reasons; save a local skill into the library or install from it (global/current project), backing up before overwrites.
-- **Sidebar → Personal library**: browse library skills and plugin snapshots; browse local skills and installed plugin bundles; create/clone/use a library; manually refresh with fast-forward only.
+- **Settings → Personal skills**: an independent local skill manager. It reads only skills that actually exist on this machine and does not depend on the personal library configuration. Three tabs: **Global skills** (global root and other read-only local roots), **Project skills** (the current project's `.dsh/skills` and `.agents/skills`), and **Trash**. Pick the current project context; inspect effective status, origin, shadowing, invalid reasons and read-only state; move a skill from a managed root to the local trash, restore it, or permanently delete that trash entry. Restore never overwrites an existing skill at the original path. Trash stays local and never changes the library or its remote.
+- **Sidebar → Personal library**: browse library skills and plugin snapshots; browse local skills and installed plugin bundles; save/install skills and plugin snapshots; create/clone/use a library; manually refresh with fast-forward only. Library operations stay here, not in the settings page.
 - **Plugin snapshots**: save an installed profile plugin's package files (without `node_modules`) and install snapshots through the official `pluginManager.installBundle()`. No direct edits to `node_modules` or `cordis.patch.yml`.
 - **Zero-token design**: never store access tokens. Git authentication stays with the local Git credential helper/SSH agent. Embedded-credential remote URLs are rejected.
 - **Preview and backup**: every write is preceded by a preview; overwritten skills are backed up; no automatic merge, rebase, force push or automatic remote deletions.
@@ -20,6 +20,7 @@ This is **v0.1.0 local development** (same feature scope as the future v1.0.0). 
 | Private library | `~/.dsh/personal-kit` by default |
 | Config | `~/.dsh/storages/dsh-personal-kit/config.json` |
 | Backups | `~/.dsh/storages/dsh-personal-kit/backups/` |
+| Local skill trash | `~/.dsh/storages/dsh-personal-kit/trash/` (not part of the library) |
 | Library contents | `kit.json`, `skills/`, `projects/<key>/skills/`, `plugins/` |
 
 The local library has a `.gitattributes` file (`* -text`) so byte hashes of skills and snapshots remain stable across OS line-ending settings.
@@ -31,6 +32,7 @@ The local library has a `.gitattributes` file (`* -text`) so byte hashes of skil
 - Copying/hashing skips `node_modules`, `.git`, caches, symlinks and common credential filenames (`.env*`, `.npmrc`, private keys, certificates, etc.).
 - Pulls are fast-forward-only; a dirty work tree, divergence or local-only commits produce a clear message instead of a destructive action.
 - Private repositories may still contain sensitive text; review the preview.
+- The settings page manages local skills and the local trash only; moving a skill there does not sync it into the library. Use the personal-library sidebar to save it for other machines.
 
 ## Development
 

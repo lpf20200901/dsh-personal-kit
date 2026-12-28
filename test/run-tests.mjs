@@ -71,6 +71,12 @@ import {
   isGitRepo,
   pushBranch,
 } from '../src/core/git.mjs';
+import {
+  listTrash,
+  moveSkillToTrash,
+  purgeTrashEntry,
+  restoreTrashEntry,
+} from '../src/core/trash.mjs';
 import { createPersonalKitService } from '../src/host/service.mjs';
 import { apply as applyHost } from '../src/host/index.mjs';
 
@@ -529,6 +535,116 @@ function snapshotFor(project, home) {
   ];
 }
 
+test('trash: moves skills intact, restores without overwrite and purges', () => withTemp(async (root) => {
+  const home = path.join(root, 'home');
+  const agentsHome = path.join(root, 'agents');
+  const project = path.join(root, 'project');
+  fs.mkdirSync(project, { recursive: true });
+  const skillDir = path.join(home, 'skills', 'glob-one');
+  writeSkill(skillDir, { name: 'glob-one', description: 'global one' });
+  fs.writeFileSync(path.join(skillDir, 'extra.txt'), 'kept with the skill', 'utf8');
+  fs.writeFileSync(path.join(skillDir, '.env'), 'LOCAL_ONLY=1\n', 'utf8');
+  const flatPath = path.join(home, 'skills', 'flat-one.md');
+  fs.mkdirSync(path.dirname(flatPath), { recursive: true });
+  fs.writeFileSync(flatPath, '---\nname: flat-one\ndescription: flat one\n---\n# flat one\n', 'utf8');
+  const view = buildLocalSkillView({ home, agentsHome, projectRoot: project, workspace: project });
+  const item = view.items.find((entry) => entry.name === 'glob-one');
+  const flat = view.items.find((entry) => entry.name === 'flat-one');
+  const trashRoot = path.join(root, 'trash');
+
+  const moved = moveSkillToTrash({ trashRoot, skill: item });
+  assert.equal(fs.existsSync(skillDir), false);
+  assert.equal(moved.name, 'glob-one');
+  assert.equal(moved.originalPath, item.path);
+  assert.equal(listTrash(trashRoot).length, 1);
+  assert.equal(fs.readFileSync(path.join(trashRoot, moved.id, 'payload', 'extra.txt'), 'utf8'), 'kept with the skill');
+  assert.equal(fs.readFileSync(path.join(trashRoot, moved.id, 'payload', '.env'), 'utf8'), 'LOCAL_ONLY=1\n');
+
+  const restored = restoreTrashEntry({ trashRoot, id: moved.id });
+  assert.equal(restored.restoredTo, item.path);
+  assert.equal(fs.existsSync(skillDir), true);
+  assert.equal(listTrash(trashRoot).length, 0);
+
+  const movedAgain = moveSkillToTrash({ trashRoot, skill: item });
+  writeSkill(skillDir, { name: 'glob-one', description: 'new local copy' });
+  assert.throws(() => restoreTrashEntry({ trashRoot, id: movedAgain.id }), /原位置已有同名/);
+  assert.equal(listTrash(trashRoot).length, 1);
+  assert.equal(fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8').includes('new local copy'), true);
+  assert.throws(() => purgeTrashEntry({ trashRoot, id: '../outside' }), /不合法/);
+  const purged = purgeTrashEntry({ trashRoot, id: movedAgain.id });
+  assert.equal(purged.name, 'glob-one');
+  assert.equal(listTrash(trashRoot).length, 0);
+
+  const flatMoved = moveSkillToTrash({ trashRoot, skill: flat });
+  assert.equal(fs.existsSync(flatPath), false);
+  assert.equal(listTrash(trashRoot)[0].kind, 'flat');
+  restoreTrashEntry({ trashRoot, id: flatMoved.id });
+  assert.equal(fs.existsSync(flatPath), true);
+  assert.throws(() => moveSkillToTrash({ trashRoot, skill: { ...item, path: path.join(root, 'outside') } }), /根目录内/);
+}));
+
+test('service: personal skills stay local and independent from a personal library', () => withTemp(async (root) => {
+  const env = serviceFixture(root);
+  fs.mkdirSync(path.join(env.project, '.git'), { recursive: true });
+  const globalSkill = path.join(env.home, 'skills', 'glob-skill');
+  const projectSkill = path.join(env.project, '.dsh', 'skills', 'proj-skill');
+  const readOnlySkill = path.join(env.project, '.agents', 'skills', 'ro-skill');
+  writeSkill(globalSkill, { name: 'glob-skill', description: 'global skill' });
+  writeSkill(projectSkill, { name: 'proj-skill', description: 'project skill' });
+  writeSkill(readOnlySkill, { name: 'ro-skill', description: 'read only skill' });
+
+  const service = createPersonalKitService({
+    ...env,
+    workspace: env.project,
+    skillsService: {
+      async snapshot() {
+        return {
+          skills: [
+            { name: 'glob-skill', description: 'global skill', path: globalSkill, source: 'user' },
+            { name: 'proj-skill', description: 'project skill', path: projectSkill, source: 'project' },
+            { name: 'ro-skill', description: 'read only skill', path: readOnlySkill, source: 'project' },
+          ],
+        };
+      },
+    },
+  });
+
+  // No personal library exists. This page must still load, and it must not even include library state.
+  let state = await service.getLocalSkillsState({ workspace: env.project });
+  assert.equal(state.localSkills.length, 3);
+  assert.deepEqual(state.trash, []);
+  assert.equal('library' in state, false);
+  assert.equal(state.localSkills.find((item) => item.name === 'glob-skill').status, 'effective');
+  assert.equal(state.localSkills.find((item) => item.name === 'ro-skill').canTrash, false);
+
+  const globalItem = state.localSkills.find((item) => item.name === 'glob-skill');
+  const moved = await service.trashLocalSkill({ localId: globalItem.localId, workspace: env.project });
+  assert.equal(fs.existsSync(globalSkill), false);
+  assert.equal(moved.name, 'glob-skill');
+  state = await service.getLocalSkillsState({ workspace: env.project });
+  assert.equal(state.localSkills.length, 2);
+  assert.equal(state.trash.length, 1);
+  assert.equal(state.trash[0].id, moved.id);
+
+  const ro = state.localSkills.find((item) => item.name === 'ro-skill');
+  await assert.rejects(
+    () => service.trashLocalSkill({ localId: ro.localId, workspace: env.project }),
+    /只读技能根/,
+  );
+
+  await service.restoreTrashSkill({ id: moved.id });
+  assert.equal(fs.existsSync(globalSkill), true);
+  state = await service.getLocalSkillsState({ workspace: env.project });
+  assert.equal(state.trash.length, 0);
+  assert.equal(state.localSkills.length, 3);
+
+  const movedAgain = await service.trashLocalSkill({ localId: globalItem.localId, workspace: env.project });
+  await service.purgeTrashSkill({ id: movedAgain.id });
+  state = await service.getLocalSkillsState({ workspace: env.project });
+  assert.equal(state.trash.length, 0);
+  assert.equal(fs.existsSync(globalSkill), false);
+}));
+
 test('service: state, save skill, install with backup, plugin snapshot and install', () => withTemp(async (root) => {
   const env = serviceFixture(root);
   fs.mkdirSync(path.join(env.project, '.git'), { recursive: true });
@@ -789,11 +905,30 @@ test('client and manifest: expected slot/route declarations, no prebuilt depende
   assert.match(client, /name: 'sidebar\.panellist'/);
   assert.match(client, /name: 'settings\.section'/);
   assert.match(client, /surface: 'library'/);
-  assert.match(client, /surface: 'skills'/);
   assert.match(client, /PersonalKitPanelRoot/);
   assert.match(client, /PersonalKitSettingsRoot/);
+  assert.match(client, /function PersonalSkillsSection\(/);
+  assert.match(client, /function PersonalKitSettingsRoot\(\) \{\s*return h\(PersonalSkillsSection\)/);
+  const settingsStart = client.indexOf('function PersonalSkillsSection(');
+  const settingsEnd = client.indexOf('function PersonalKitGlyph', settingsStart);
+  assert.notEqual(settingsStart, -1);
+  assert.notEqual(settingsEnd, -1);
+  const settingsClient = client.slice(settingsStart, settingsEnd);
+  for (const type of ['local-skills', 'trash-local-skill', 'restore-trash-entry', 'purge-trash-entry']) {
+    assert.match(settingsClient, new RegExp(`rpc\\('${type}'`));
+  }
+  for (const tied of ["rpc('state'", "rpc('save-skill'", "rpc('install-skill'", "rpc('sync-library'", "rpc('save-plugin'"]) {
+    assert.equal(settingsClient.includes(tied), false, `personal skills must not call ${tied}`);
+  }
+  assert.match(client, /全局技能/);
+  assert.match(client, /项目技能/);
+  assert.match(client, /移入回收站/);
   assert.match(client, /api\/dsh-personal-kit\/rpc/);
   assert.match(host, /connection\.fetch\.register/);
+  assert.match(host, /case 'local-skills'/);
+  assert.match(host, /case 'trash-local-skill'/);
+  assert.match(host, /case 'restore-trash-entry'/);
+  assert.match(host, /case 'purge-trash-entry'/);
   assert.equal(host.includes('webServer.register'), false);
   assert.equal(client.includes('dangerouslySetInnerHTML'), false);
   assert.equal(fs.existsSync(path.join(root, 'cordis.patch.yml')), true);

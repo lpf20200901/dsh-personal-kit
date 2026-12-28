@@ -53,6 +53,12 @@ import {
   toPosix,
 } from '../core/paths.mjs';
 import { copyFlatSkill, copyTree } from '../core/files.mjs';
+import {
+  listTrash,
+  moveSkillToTrash,
+  purgeTrashEntry,
+  restoreTrashEntry,
+} from '../core/trash.mjs';
 
 const DEFAULT_BRANCH = 'main';
 
@@ -132,6 +138,7 @@ export function createPersonalKitService(options = {}) {
       agentsHome,
       domainHome,
       backupRoot: path.join(domainHome, 'backups'),
+      trashDir: path.join(domainHome, 'trash'),
       profileDir,
       defaultRepoDir,
     };
@@ -746,6 +753,77 @@ export function createPersonalKitService(options = {}) {
     };
   }
 
+  /**
+   * Local-only skill management for "设置 → 个人技能".
+   * Deliberately does not read the personal library config, git status, or plugin state.
+   */
+  async function getLocalSkillsState({ workspace } = {}) {
+    const env = environment();
+    const ws = workspaceInfo(workspace);
+    let effective = null;
+    let effectiveError = null;
+    const skills = await skillsService();
+    if (skills && typeof skills.snapshot === 'function') {
+      try {
+        const snapshot = await skills.snapshot({ cwd: ws.workspace });
+        effective = Array.isArray(snapshot?.skills) ? snapshot.skills : [];
+      } catch (error) {
+        effectiveError = `读取 DSH 实际生效技能失败：${messageOf(error)}`;
+      }
+    } else {
+      effectiveError = 'DSH 技能服务暂时不可用；本机技能只按目录扫描显示';
+    }
+    const view = buildLocalSkillView({
+      home: env.home,
+      agentsHome: env.agentsHome,
+      projectRoot: ws.projectRoot,
+      workspace: ws.workspace,
+      effective,
+    });
+    return {
+      ok: true,
+      workspace: ws,
+      localSkills: view.items.map((item) => ({
+        ...item,
+        canTrash: Boolean(item.managed && !item.readOnly && item.path),
+      })),
+      trash: listTrash(env.trashDir),
+      effectiveAvailable: view.effectiveAvailable,
+      effectiveError,
+    };
+  }
+
+  async function trashLocalSkill({ localId, workspace } = {}) {
+    if (!localId) throw new Error('缺少要移入回收站的技能编号');
+    const env = environment();
+    const ws = workspaceInfo(workspace);
+    const view = buildLocalSkillView({
+      home: env.home,
+      agentsHome: env.agentsHome,
+      projectRoot: ws.projectRoot,
+      workspace: ws.workspace,
+    });
+    const item = view.items.find((candidate) => candidate.localId === localId);
+    if (!item) throw new Error('找不到这个本地技能（可能已被移动或删除），请刷新后再试');
+    if (!item.managed || item.readOnly) {
+      throw new Error('这个技能来自只读技能根，不能在个人技能里移入回收站');
+    }
+    const entry = moveSkillToTrash({ trashRoot: env.trashDir, skill: item });
+    return { kind: 'skill', localId, id: entry.id, name: entry.name, scope: entry.scope, trash: entry };
+  }
+
+  async function restoreTrashSkill({ id } = {}) {
+    const env = environment();
+    const entry = restoreTrashEntry({ trashRoot: env.trashDir, id });
+    return { kind: 'skill', id: entry.id, name: entry.name, restoredTo: entry.restoredTo, trash: entry };
+  }
+
+  async function purgeTrashSkill({ id } = {}) {
+    const env = environment();
+    const entry = purgeTrashEntry({ trashRoot: env.trashDir, id });
+    return { kind: 'skill', id: entry.id, name: entry.name, purged: true };
+  }
+
   return {
     environment,
     getState,
@@ -758,6 +836,10 @@ export function createPersonalKitService(options = {}) {
     installSkill,
     savePlugin,
     installPlugin,
+    getLocalSkillsState,
+    trashLocalSkill,
+    restoreTrashSkill,
+    purgeTrashSkill,
   };
 }
 

@@ -18,9 +18,9 @@
 
 ### 做
 
-- 「设置 → 个人技能」：按全局 / 当前项目列出本机技能，显示生效状态、来源、覆盖关系与无效原因。
-- 技能双向：本机 → 个人库（全局 / 项目范围），个人库 → 本机（全局 / 当前项目）。覆盖前备份。
-- 个人库侧栏：浏览库内技能与插件快照；浏览本机技能与已装 DSH bundle 插件。
+- 「设置 → 个人技能」：独立的本机技能管理器，读取本机文件与 DSH 的技能状态，但**不依赖个人库配置**。三个标签：全局技能（全局根与其他本机只读根）、项目技能（当前项目 `.dsh/skills` 与 `.agents/skills`）、回收站（本机回收站）。显示生效状态、来源、覆盖关系、无效原因与只读原因；可管理根里的单个技能可移入回收站，并可恢复或彻底删除。
+- 技能双向（在个人库侧栏）：本机 → 个人库（全局 / 项目范围），个人库 → 本机（全局 / 当前项目）。覆盖前备份。
+- 个人库侧栏：浏览库内技能与插件快照；浏览本机技能与已装 DSH bundle 插件；保存与安装技能/插件。
 - 私有仓库创建、克隆、连接已有目录、绑定远端、手动刷新（fast-forward）。
 - 插件双向：把已安装的 profile 插件存成包快照；从个人库用官方 `pluginManager.installBundle()` 安装。
 - 所有写操作先预览、确认；返回清晰的错误与备份位置。
@@ -71,7 +71,9 @@
 { "repoDir": "...", "remote": "git@github.com:me/my-kit.git", "branch": "main" }
 ```
 
-本机覆盖前备份在 `~/.dsh/storages/dsh-personal-kit/backups/`。备份目录不进入个人库。
+本机覆盖前备份在 `~/.dsh/storages/dsh-personal-kit/backups/`。本机技能回收站在
+`~/.dsh/storages/dsh-personal-kit/trash/`（每条含 `meta.json` 与 `payload/`），只属于这台电脑，
+不进入个人库，也不被远端同步。
 
 ### 技能的发现顺序
 
@@ -94,11 +96,16 @@
 5. **保存插件**：`pluginManager.listBundles()` → 已安装的 bundle → 读其包目录的 `package.json` + 文件 → 复制到 `plugins/<name>/`。必须 `dsh.bundle.patch` 存在。
 6. **安装插件**：个人库插件 → 用包目录作为 spec 调 `pluginManager.installBundle(assetDir, { enabled: true, expected: {name, version} })`。返回结果原样告知用户（含是否需要重启/是否已生效）。
 7. **刷新**：`git fetch origin <branch>` → 仅在本地分支可 fast-forward 时 `merge --ff-only`；分叉、脏工作树、本地未推提交均给出明确错误，不覆盖。
+8. **本机技能回收站**（设置 → 个人技能）：
+   - 只列出本机实际存在的技能与回收站条目；读取 DSH 技能服务的生效快照只为显示状态，不读取个人库配置、Git 状态或插件状态。
+   - 移入：只允许可管理根（项目 `.dsh/skills` 与用户 `.dsh/skills`）里的单个技能；目录或单文件整体移到本机回收站，不做远端写入。只读根与无法确认来源的条目没有这个按钮。
+   - 恢复：放回记录的原位置；原位置已有同名文件/技能时明确拒绝，不覆盖。
+   - 彻底删除：只删除本机回收站里选中的这一条，不影响原位置、个人库或远端。
 
 ## 6. 结构
 
 ```
-src/core/       无 DSH 依赖：路径、frontmatter、技能、文件、Git、个人库、配置
+src/core/       无 DSH 依赖：路径、frontmatter、技能、文件、Git、个人库、配置、本机技能回收站
 src/host/       DSH 插件入口 + 服务层
 client/client.js 手写、零构建的 Web 客户端（window.__ModuleLoader__.load）
 bin/             CLI
@@ -106,9 +113,9 @@ test/            零依赖测试（core / integration 两组）
 ```
 
 - **宿主入口**：`src/host/index.mjs`。通过 `ctx.inject(['connection'], ...)` 等连接服务就绪后，用 `connection.fetch.register({ path: '/api/dsh-personal-kit/rpc', methods: ['POST'], requestBody: 'buffered', ... })` 注册一个需要 DSH 会话鉴权的同源路由。没有自写的 loopback/header 鉴权，也不使用 `webServer.register`。
-- **RPC**：只接受 `{ type, payload }`，类型：`state`、`create-library`、`clone-library`、`use-existing`、`attach-remote`、`sync-library`、`save-skill`、`install-skill`、`save-plugin`、`install-plugin`。成功返回 `{ ok: true, result }`，失败返回 `{ ok: false, error: { message, code? } }`。
+- **RPC**：只接受 `{ type, payload }`，类型：`state`、`create-library`、`clone-library`、`use-existing`、`attach-remote`、`sync-library`、`save-skill`、`install-skill`、`save-plugin`、`install-plugin`、`local-skills`、`trash-local-skill`、`restore-trash-entry`、`purge-trash-entry`。成功返回 `{ ok: true, result }`，失败返回 `{ ok: false, error: { message, code? } }`。
 - **服务层**：`createPersonalKitService({ home, git, ... })` 可注入临时目录与假服务测试，不依赖正在运行的 DSH。
-- **客户端**：由宿主 `package.json` 的 `dsh.client` 声明；纯 Web，手写插件工厂，不引入 React 构建。注册 `settings.section`（设置 → 个人技能，只显示本机技能视图）、`sidebar.panellist` + keyed `main`（侧栏 → 个人库，默认「个人库」标签）。两者共用数据层和列表组件，但入口各自决定可见视图，不能只是同一个页面挂两次。视图在 JS 里全是 React `createElement`，无 `dangerouslySetInnerHTML`。
+- **客户端**：由宿主 `package.json` 的 `dsh.client` 声明；纯 Web，手写插件工厂，不引入 React 构建。注册 `settings.section`（设置 → 个人技能）与 `sidebar.panellist` + keyed `main`（侧栏 → 个人库）两个入口。设置页使用独立的 `PersonalSkillsSection`，只调用 `local-skills` / 回收站 4 个 RPC；没有个人库/本机资产标签、安装目标切换或存入库入口。侧栏才负责个人库、存入库、插件快照和远端。视图在 JS 里全是 React `createElement`，无 `dangerouslySetInnerHTML`。
 - **错误策略**：所有写操作失败时不留下半写目标；能回滚的做备份/清理；返回错误让 UI 显示，而不是静默改用未请求的目录或默认值。
 
 ## 7. 安全与隐私

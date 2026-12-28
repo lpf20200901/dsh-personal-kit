@@ -128,6 +128,14 @@ export function apply(ctx) {
         return service.savePlugin({ name: payload.name, message: payload.message });
       case 'install-plugin':
         return service.installPlugin({ assetId: payload.assetId, workspace: payload.workspace });
+      case 'local-skills':
+        return service.getLocalSkillsState({ workspace: payload.workspace });
+      case 'trash-local-skill':
+        return service.trashLocalSkill({ localId: payload.localId, workspace: payload.workspace });
+      case 'restore-trash-entry':
+        return service.restoreTrashSkill({ id: payload.id });
+      case 'purge-trash-entry':
+        return service.purgeTrashSkill({ id: payload.id });
       default:
         throw new Error(`未知操作：${String(body.type ?? '')}`);
     }

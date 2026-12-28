@@ -1001,6 +1001,349 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /**
+     * 设置 → 个人技能：只看本机技能。这里不读个人库、远端或插件状态；
+     * 个人库的同步和安装入口留在侧栏「个人库」。
+     */
+    function PersonalSkillsSection() {
+      const workspaces = useWorkspaces();
+      const [workspace, setWorkspace] = useState(() => readStored(WORKSPACE_STORAGE_KEY));
+      const [data, setData] = useState(null);
+      const [loading, setLoading] = useState(true);
+      const [busy, setBusy] = useState(false);
+      const [error, setError] = useState('');
+      const [notice, setNotice] = useState(null);
+      const [tab, setTab] = useState('global');
+      const [query, setQuery] = useState('');
+      const [modal, setModal] = useState(null);
+      const [reloadToken, setReloadToken] = useState(0);
+
+      useEffect(() => {
+        if (workspace) return;
+        const saved = readStored(WORKSPACE_STORAGE_KEY);
+        const chosen = workspaces.find((item) => item.path === saved)?.path || workspaces[0]?.path || saved;
+        if (chosen) setWorkspace(chosen);
+      }, [workspaces]);
+
+      useEffect(() => {
+        let stopped = false;
+        setLoading(true);
+        setError('');
+        rpc('local-skills', { workspace: workspace || undefined })
+          .then((state) => {
+            if (stopped) return;
+            setData(state);
+            setLoading(false);
+          })
+          .catch((reason) => {
+            if (stopped) return;
+            setError(messageOf(reason));
+            setLoading(false);
+          });
+        return () => { stopped = true; };
+      }, [workspace, reloadToken]);
+
+      async function refresh() {
+        try {
+          const state = await rpc('local-skills', { workspace: workspace || undefined });
+          setData(state);
+          setError('');
+          return state;
+        } catch (reason) {
+          setError(messageOf(reason));
+          return null;
+        }
+      }
+
+      function chooseWorkspace(path) {
+        setWorkspace(path);
+        storeValue(WORKSPACE_STORAGE_KEY, path);
+        setNotice(null);
+        setModal(null);
+        setTab('global');
+      }
+
+      function ask(config) {
+        if (busy) return;
+        setModal(config);
+      }
+
+      async function confirmModal() {
+        const current = modal;
+        if (!current || busy) return;
+        setBusy(true);
+        try {
+          const result = await current.run();
+          setModal(null);
+          const text = typeof current.success === 'function'
+            ? current.success(result)
+            : (current.success || '操作完成。');
+          setNotice({ kind: 'ok', text });
+          await refresh();
+        } catch (reason) {
+          setModal(null);
+          setNotice({ kind: 'err', text: messageOf(reason) });
+        } finally {
+          setBusy(false);
+        }
+      }
+
+      function askTrash(item) {
+        const label = item.name || item.id || basename(item.path);
+        ask({
+          title: '移入回收站',
+          confirmLabel: '移入回收站',
+          lines: [
+            `技能：${label}`,
+            `位置：${item.path}`,
+            '只移动这一个技能（目录或单文件）到 DSH 的本地回收站；不会改动个人库或远端。',
+            '之后可以在「回收站」恢复，或彻底删除。',
+          ],
+          run: () => rpc('trash-local-skill', { localId: item.localId, workspace: data.workspace.workspace }),
+          success: (result) => `已把技能「${result.name || label}」移入回收站。`,
+        });
+      }
+
+      function askRestore(entry) {
+        ask({
+          title: '从回收站恢复',
+          confirmLabel: '恢复',
+          lines: [
+            `技能：${entry.name || '未命名技能'}`,
+            `原位置：${entry.originalPath}`,
+            '会恢复到原来的位置；如果原位置已经出现同名文件或技能，会停止而不会覆盖。',
+          ],
+          run: () => rpc('restore-trash-entry', { id: entry.id }),
+          success: (result) => `已把技能「${result.name || entry.name}」恢复到原位置。`,
+        });
+      }
+
+      function askPurge(entry) {
+        ask({
+          title: '彻底删除回收站条目',
+          confirmLabel: '彻底删除',
+          lines: [
+            `技能：${entry.name || '未命名技能'}`,
+            `原位置：${entry.originalPath}`,
+            '彻底删除后无法从本工具恢复；只影响回收站里的这一条，不会动个人库或远端。',
+          ],
+          run: () => rpc('purge-trash-entry', { id: entry.id }),
+          success: (result) => `已彻底删除回收站里的技能「${result.name || entry.name}」。`,
+        });
+      }
+
+      const groups = useMemo(() => {
+        const keyword = query.trim().toLowerCase();
+        function matches(...parts) {
+          if (!keyword) return true;
+          return parts.filter(Boolean).join(' ').toLowerCase().includes(keyword);
+        }
+        const skills = data?.localSkills || [];
+        return {
+          global: skills.filter((item) => (item.scope === 'global' || item.scope === 'other')
+            && matches(item.name, item.description, item.origin, item.path, item.projectRoot)),
+          project: skills.filter((item) => item.scope === 'project'
+            && matches(item.name, item.description, item.origin, item.path, item.projectRoot)),
+          trash: (data?.trash || []).filter((entry) => matches(
+            entry.name, entry.description, entry.origin, entry.originalPath, entry.scope,
+          )),
+        };
+      }, [data, query]);
+
+      if (loading && !data) {
+        return h('div', { className: 'dpk-root' },
+          h('div', { className: 'dpk-top' },
+            h('div', { className: 'dpk-intro' },
+              h('div', { className: 'dpk-kicker' }, 'DSH PERSONAL KIT · 0.1.0'),
+              h('h2', { className: 'dpk-heading' }, '个人技能'),
+            ),
+          ),
+          h('div', { className: 'dpk-scroll' }, h('div', { className: 'dpk-empty' }, '正在扫描这台电脑上的技能…')),
+        );
+      }
+
+      if (!data) {
+        return h('div', { className: 'dpk-root' },
+          h('div', { className: 'dpk-top' },
+            h('div', { className: 'dpk-intro' },
+              h('div', { className: 'dpk-kicker' }, 'DSH PERSONAL KIT · 0.1.0'),
+              h('h2', { className: 'dpk-heading' }, '个人技能'),
+            ),
+          ),
+          h('div', { className: 'dpk-scroll' },
+            h('div', { className: 'dpk-notice dpk-notice-err' }, error || '读取本机技能失败。'),
+            h('div', { className: 'dpk-actions' },
+              h('button', { type: 'button', className: 'dpk-btn dpk-btn-primary', onClick: () => setReloadToken((value) => value + 1) }, '重试'),
+            ),
+          ),
+        );
+      }
+
+      const skills = data.localSkills || [];
+      const globalTotal = skills.filter((item) => item.scope === 'global' || item.scope === 'other').length;
+      const projectTotal = skills.filter((item) => item.scope === 'project').length;
+      const workspacePicker = h('div', { className: 'dpk-workspacebar' },
+        h('div', { className: 'dpk-workspace-label' }, '当前项目上下文'),
+        workspaces.length
+          ? h('select', {
+              className: 'dpk-select dpk-workspace-select',
+              value: workspace,
+              onChange: (event) => chooseWorkspace(event.target.value),
+              title: '用于确定「项目技能」是哪一个项目的 .dsh/skills 与 .agents/skills',
+            },
+            workspaces.map((item) => h('option', { key: item.id || item.path, value: item.path },
+              `${item.title}${item.path ? ` · ${item.path}` : ''}`,
+            )),
+          )
+          : h('input', {
+              className: 'dpk-input dpk-workspace-select',
+              type: 'text',
+              value: workspace,
+              placeholder: '没有发现工作区；可填入当前项目根目录',
+              onChange: (event) => setWorkspace(event.target.value),
+              onBlur: (event) => { if (event.target.value.trim()) storeValue(WORKSPACE_STORAGE_KEY, event.target.value.trim()); },
+              spellCheck: false,
+            }),
+        h('div', { className: 'dpk-workspace-path', title: data.workspace.projectRoot || '' },
+          `项目根：${data.workspace.projectRoot || '（未确定）'}`),
+      );
+
+      function skillRow(item) {
+        const label = item.name || item.id || basename(item.path);
+        const canTrash = Boolean(item.canTrash);
+        return h(AssetRow, {
+          key: item.localId,
+          title: `${label}${item.version ? ` @${item.version}` : ''}`,
+          badges: [
+            badge(item.scope === 'other' ? '其他根' : roleName(item.scope), 'muted'),
+            item.valid === false ? badge('无效', 'error') : statusBadge(item),
+            !item.managed || item.readOnly ? badge('只读', 'muted') : null,
+          ],
+          actions: canTrash
+            ? h('button', {
+                type: 'button',
+                className: 'dpk-btn dpk-btn-small',
+                disabled: busy,
+                onClick: () => askTrash(item),
+              }, '移入回收站…')
+            : null,
+        },
+          item.description ? h('div', { className: 'dpk-row-subtitle' }, item.description) : null,
+          h('div', { className: 'dpk-row-meta' }, `${item.origin}${item.path ? ` · ${item.path}` : ''}`),
+          item.valid === false ? h('div', { className: 'dpk-errors' }, (item.errors || []).join('；')) : null,
+          item.status === 'overridden' && item.effectivePath
+            ? h('div', { className: 'dpk-row-meta' }, `实际生效副本：${item.effectivePath}`)
+            : null,
+        );
+      }
+
+      function trashRow(entry) {
+        return h(AssetRow, {
+          key: entry.id,
+          title: entry.name || '未命名技能',
+          badges: [
+            badge(entry.scope === 'global' ? '全局' : (entry.scope === 'project' ? '项目' : '本地'), 'muted'),
+            badge(entry.wasValid ? '有效技能' : '无效技能', entry.wasValid ? 'ok' : 'error'),
+          ],
+          actions: h('div', { className: 'dpk-inline-actions' },
+            h('button', { type: 'button', className: 'dpk-btn dpk-btn-small', disabled: busy, onClick: () => askRestore(entry) }, '恢复'),
+            h('button', { type: 'button', className: 'dpk-btn dpk-btn-small', disabled: busy, onClick: () => askPurge(entry) }, '彻底删除…'),
+          ),
+        },
+          entry.description ? h('div', { className: 'dpk-row-subtitle' }, entry.description) : null,
+          h('div', { className: 'dpk-row-meta' }, `原位置：${entry.originalPath}`),
+          h('div', { className: 'dpk-row-meta' }, `移入时间：${formatTime(Date.parse(entry.deletedAt))}`),
+        );
+      }
+
+      let list;
+      if (tab === 'trash') {
+        list = groups.trash.length === 0
+          ? h('div', { className: 'dpk-empty' }, query ? '回收站里没有匹配的技能。' : '回收站是空的。')
+          : groups.trash.map(trashRow);
+      } else {
+        const items = tab === 'global' ? groups.global : groups.project;
+        const emptyText = tab === 'global' ? '没有发现全局技能。' : '当前项目没有发现项目技能。';
+        list = items.length === 0
+          ? h('div', { className: 'dpk-empty' }, query ? '没有匹配的技能。' : emptyText)
+          : items.map(skillRow);
+      }
+
+      return h('div', { className: 'dpk-root' },
+        h('div', { className: 'dpk-top' },
+          h('div', { className: 'dpk-intro' },
+            h('div', { className: 'dpk-kicker' }, 'DSH PERSONAL KIT · 0.1.0'),
+            h('h2', { className: 'dpk-heading' }, '个人技能'),
+            h('p', { className: 'dpk-muted' },
+              '只管理这台电脑上实际存在的技能。个人库、远端和同步只在侧栏「个人库」里处理。'),
+          ),
+          h('div', { className: 'dpk-top-actions' },
+            h('button', {
+              type: 'button',
+              className: 'dpk-btn dpk-btn-ghost',
+              onClick: () => { refresh(); },
+              disabled: busy || loading,
+              title: '重新扫描本机技能和回收站；不会读取或修改个人库',
+            }, '刷新'),
+          ),
+        ),
+        workspacePicker,
+        h('div', { className: 'dpk-scroll' },
+          notice
+            ? h('div', { className: `dpk-notice dpk-notice-${notice.kind}` },
+                h('span', { className: 'dpk-notice-text' }, notice.text),
+                h('button', { type: 'button', className: 'dpk-icon-btn', onClick: () => setNotice(null), 'aria-label': '关闭提示' }, '×'),
+              )
+            : null,
+          error ? h('div', { className: 'dpk-notice dpk-notice-err' }, error) : null,
+          data.effectiveError ? h('div', { className: 'dpk-notice dpk-notice-warn' }, data.effectiveError) : null,
+
+          h('div', { className: 'dpk-tabs' },
+            h('button', { type: 'button', className: `dpk-tab ${tab === 'global' ? 'dpk-tab-active' : ''}`, onClick: () => setTab('global') },
+              '全局技能', h('span', { className: 'dpk-count' }, globalTotal)),
+            h('button', { type: 'button', className: `dpk-tab ${tab === 'project' ? 'dpk-tab-active' : ''}`, onClick: () => setTab('project') },
+              '项目技能', h('span', { className: 'dpk-count' }, projectTotal)),
+            h('button', { type: 'button', className: `dpk-tab ${tab === 'trash' ? 'dpk-tab-active' : ''}`, onClick: () => { setTab('trash'); setNotice(null); } },
+              '回收站', h('span', { className: 'dpk-count' }, data.trash?.length || 0)),
+          ),
+
+          h('div', { className: 'dpk-toolbar' },
+            h('input', {
+              className: 'dpk-input dpk-search',
+              type: 'search',
+              value: query,
+              placeholder: '按名称、描述或路径筛选…',
+              onChange: (event) => setQuery(event.target.value),
+            }),
+          ),
+
+          h('div', { className: 'dpk-stack' },
+            h('div', { className: 'dpk-section-head' },
+              h('h3', { className: 'dpk-subheading' },
+                tab === 'global' ? '全局技能' : (tab === 'project' ? '项目技能' : '回收站')),
+              h('span', { className: 'dpk-muted dpk-small' },
+                tab === 'global'
+                  ? '全局根与其他本机根里实际存在的技能；只读根会标出'
+                  : (tab === 'project'
+                    ? '当前项目 .dsh/skills 与 .agents/skills 里实际存在的技能'
+                    : '只在本机；恢复时不会覆盖原位置已有的同名技能')),
+            ),
+            list,
+          ),
+
+          h('div', { className: 'dpk-footnote' },
+            '个人技能只看本机文件；个人库的拉取、保存、安装和远端同步不在这里。',
+          ),
+        ),
+        h(ConfirmModal, {
+          modal,
+          busy,
+          onConfirm: confirmModal,
+          onCancel: () => { if (!busy) setModal(null); },
+        }),
+      );
+    }
+
     function PersonalKitGlyph({ size = 18 }) {
       return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': 'true' },
         h('path', { d: 'M5 4.5h10.5a2 2 0 0 1 2 2V19H7a2 2 0 0 1-2-2V4.5Z', stroke: 'currentColor', strokeWidth: 1.6, strokeLinejoin: 'round' }),
@@ -1112,7 +1455,7 @@ window.__ModuleLoader__.load({
     }
 
     function PersonalKitSettingsRoot() {
-      return h(PersonalKitSection, { surface: 'skills' });
+      return h(PersonalSkillsSection);
     }
 
     return {
