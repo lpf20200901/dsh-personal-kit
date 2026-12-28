@@ -1205,7 +1205,7 @@ window.__ModuleLoader__.load({
       const skills = data.localSkills || [];
       const globalTotal = skills.filter((item) => item.scope === 'global' || item.scope === 'other').length;
       const projectTotal = skills.filter((item) => item.scope === 'project').length;
-      const workspacePicker = h('div', { className: 'dpk-workspacebar' },
+      const workspacePicker = h('div', { className: 'dpk-workspacebar dpk-workspacebar-inline' },
         h('div', { className: 'dpk-workspace-label' }, '当前项目上下文'),
         workspaces.length
           ? h('select', {
@@ -1363,7 +1363,6 @@ window.__ModuleLoader__.load({
             }, '刷新'),
           ),
         ),
-        workspacePicker,
         h('div', { className: 'dpk-scroll' },
           notice
             ? h('div', { className: `dpk-notice dpk-notice-${notice.kind}` },
@@ -1382,6 +1381,7 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', className: `dpk-tab ${tab === 'trash' ? 'dpk-tab-active' : ''}`, onClick: () => { setTab('trash'); setNotice(null); } },
               '回收站', h('span', { className: 'dpk-count' }, data.trash?.length || 0)),
           ),
+          tab === 'project' ? workspacePicker : null,
 
           h('div', { className: 'dpk-stats', 'aria-label': '本机技能概览' },
             h('div', { className: 'dpk-stat' },
@@ -1475,6 +1475,7 @@ window.__ModuleLoader__.load({
       .dpk-workspace-label { font-size:11px; color:var(--dsw-alias-label-secondary); white-space:nowrap; }
       .dpk-workspace-select { flex:1; min-width:180px; }
       .dpk-workspace-path { flex-basis:100%; font-size:11px; color:var(--dsw-alias-label-tertiary); overflow-wrap:anywhere; }
+      .dpk-workspacebar-inline { margin:10px 0 0; }
       .dpk-scroll { flex:1; min-height:0; overflow:auto; padding:12px 14px 18px; }
       .dpk-stack { display:flex; flex-direction:column; gap:8px; }
       .dpk-card { border:1px solid var(--dsw-alias-border-l1); border-radius:12px; padding:12px; background:var(--dsw-alias-bg-layer-1); }

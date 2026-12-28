@@ -929,6 +929,21 @@ test('client and manifest: expected slot/route declarations, no prebuilt depende
   for (const marker of ['dpk-stats', 'dpk-source-group', 'collapsedGroups', 'const sourceGroups = new Map']) {
     assert.equal(settingsClient.includes(marker), true, `personal skills should include ${marker}`);
   }
+  assert.match(settingsClient, /tab === 'project' \? workspacePicker : null/);
+  const settingsReturnStart = settingsClient.lastIndexOf("return h('div', { className: 'dpk-root' }");
+  const settingsScrollStart = settingsClient.indexOf("h('div', { className: 'dpk-scroll' }", settingsReturnStart);
+  assert.notEqual(settingsReturnStart, -1);
+  assert.notEqual(settingsScrollStart, -1);
+  assert.equal(
+    settingsClient.slice(settingsReturnStart, settingsScrollStart).includes('workspacePicker'),
+    false,
+    'project context picker should not sit above the tab strip',
+  );
+  assert.equal(
+    settingsClient.indexOf("tab === 'project' ? workspacePicker : null") > settingsClient.indexOf("className: 'dpk-tabs'"),
+    true,
+    'project context picker should follow the tab strip',
+  );
   assert.match(client, /api\/dsh-personal-kit\/rpc/);
   assert.match(host, /connection\.fetch\.register/);
   assert.match(host, /case 'local-skills'/);
