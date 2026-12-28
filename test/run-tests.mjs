@@ -788,6 +788,10 @@ test('client and manifest: expected slot/route declarations, no prebuilt depende
   assert.match(client, /name: 'main'/);
   assert.match(client, /name: 'sidebar\.panellist'/);
   assert.match(client, /name: 'settings\.section'/);
+  assert.match(client, /surface: 'library'/);
+  assert.match(client, /surface: 'skills'/);
+  assert.match(client, /PersonalKitPanelRoot/);
+  assert.match(client, /PersonalKitSettingsRoot/);
   assert.match(client, /api\/dsh-personal-kit\/rpc/);
   assert.match(host, /connection\.fetch\.register/);
   assert.equal(host.includes('webServer.register'), false);

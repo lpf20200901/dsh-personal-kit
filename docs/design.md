@@ -108,7 +108,7 @@ test/            零依赖测试（core / integration 两组）
 - **宿主入口**：`src/host/index.mjs`。通过 `ctx.inject(['connection'], ...)` 等连接服务就绪后，用 `connection.fetch.register({ path: '/api/dsh-personal-kit/rpc', methods: ['POST'], requestBody: 'buffered', ... })` 注册一个需要 DSH 会话鉴权的同源路由。没有自写的 loopback/header 鉴权，也不使用 `webServer.register`。
 - **RPC**：只接受 `{ type, payload }`，类型：`state`、`create-library`、`clone-library`、`use-existing`、`attach-remote`、`sync-library`、`save-skill`、`install-skill`、`save-plugin`、`install-plugin`。成功返回 `{ ok: true, result }`，失败返回 `{ ok: false, error: { message, code? } }`。
 - **服务层**：`createPersonalKitService({ home, git, ... })` 可注入临时目录与假服务测试，不依赖正在运行的 DSH。
-- **客户端**：由宿主 `package.json` 的 `dsh.client` 声明；纯 Web，手写插件工厂，不引入 React 构建。注册 `settings.section`（设置 → 个人技能）、`sidebar.panellist`（侧栏 → 个人库）和 keyed `main` 面板。视图在 JS 里全是 React `createElement`，无 `dangerouslySetInnerHTML`。
+- **客户端**：由宿主 `package.json` 的 `dsh.client` 声明；纯 Web，手写插件工厂，不引入 React 构建。注册 `settings.section`（设置 → 个人技能，只显示本机技能视图）、`sidebar.panellist` + keyed `main`（侧栏 → 个人库，默认「个人库」标签）。两者共用数据层和列表组件，但入口各自决定可见视图，不能只是同一个页面挂两次。视图在 JS 里全是 React `createElement`，无 `dangerouslySetInnerHTML`。
 - **错误策略**：所有写操作失败时不留下半写目标；能回滚的做备份/清理；返回错误让 UI 显示，而不是静默改用未请求的目录或默认值。
 
 ## 7. 安全与隐私

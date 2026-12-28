@@ -195,12 +195,15 @@ window.__ModuleLoader__.load({
       return data.result;
     }
 
-    function intro() {
+    function intro(surface) {
+      const skillsSurface = surface === 'skills';
       return h('div', { className: 'dpk-intro' },
         h('div', { className: 'dpk-kicker' }, 'DSH PERSONAL KIT · 0.1.0'),
-        h('h2', { className: 'dpk-heading' }, '个人技能与插件库'),
+        h('h2', { className: 'dpk-heading' }, skillsSurface ? '个人技能' : '个人技能与插件库'),
         h('p', { className: 'dpk-muted' },
-          '一个由你自己的私有 Git 仓库托管的目录：收纳全局/项目技能与 DSH 插件快照，换电脑时只安装需要的部分。'),
+          skillsSurface
+            ? '查看本机技能的生效状态、来源与无效原因；把可管理的技能存回你的个人库。'
+            : '一个由你自己的私有 Git 仓库托管的目录：收纳全局/项目技能与 DSH 插件快照，换电脑时只安装需要的部分。'),
       );
     }
 
@@ -364,7 +367,8 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function PersonalKitSection() {
+    function PersonalKitSection({ surface = 'library' } = {}) {
+      const skillsSurface = surface === 'skills';
       const workspaces = useWorkspaces();
       const [workspace, setWorkspace] = useState(() => readStored(WORKSPACE_STORAGE_KEY));
       const [data, setData] = useState(null);
@@ -372,7 +376,7 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false);
       const [error, setError] = useState('');
       const [notice, setNotice] = useState(null);
-      const [tab, setTab] = useState('library');
+      const [tab, setTab] = useState(skillsSurface ? 'local' : 'library');
       const [targetScope, setTargetScope] = useState('global');
       const [query, setQuery] = useState('');
       const [modal, setModal] = useState(null);
@@ -424,7 +428,7 @@ window.__ModuleLoader__.load({
         setNotice(null);
         setModal(null);
         setShowRemote(false);
-        setTab('library');
+        setTab(skillsSurface ? 'local' : 'library');
       }
 
       function ask(config) {
@@ -660,14 +664,14 @@ window.__ModuleLoader__.load({
 
       if (loading && !data) {
         return h('div', { className: 'dpk-root' },
-          h('div', { className: 'dpk-top' }, intro()),
+          h('div', { className: 'dpk-top' }, intro(surface)),
           h('div', { className: 'dpk-scroll' }, h('div', { className: 'dpk-empty' }, '正在读取个人库与本机资产…')),
         );
       }
 
       if (!data) {
         return h('div', { className: 'dpk-root' },
-          h('div', { className: 'dpk-top' }, intro()),
+          h('div', { className: 'dpk-top' }, intro(surface)),
           h('div', { className: 'dpk-scroll' },
             h('div', { className: 'dpk-notice dpk-notice-err' }, error || '读取个人库状态失败。'),
             h('div', { className: 'dpk-actions' },
@@ -723,7 +727,7 @@ window.__ModuleLoader__.load({
 
       return h('div', { className: 'dpk-root' },
         h('div', { className: 'dpk-top' },
-          intro(),
+          intro(surface),
           h('div', { className: 'dpk-top-actions' },
             h('button', {
               type: 'button',
@@ -804,7 +808,7 @@ window.__ModuleLoader__.load({
                     : null,
                 ),
 
-                h('div', { className: 'dpk-tabs' },
+                skillsSurface ? null : h('div', { className: 'dpk-tabs' },
                   h('button', { type: 'button', className: `dpk-tab ${tab === 'library' ? 'dpk-tab-active' : ''}`, onClick: () => setTab('library') },
                     '个人库', h('span', { className: 'dpk-count' }, (data.librarySkills?.length || 0) + (data.libraryPlugins?.length || 0))),
                   h('button', { type: 'button', className: `dpk-tab ${tab === 'local' ? 'dpk-tab-active' : ''}`, onClick: () => setTab('local') },
@@ -819,7 +823,7 @@ window.__ModuleLoader__.load({
                     placeholder: '按名称、描述或路径筛选…',
                     onChange: (event) => setQuery(event.target.value),
                   }),
-                  h('div', { className: 'dpk-target' },
+                  skillsSurface ? null : h('div', { className: 'dpk-target' },
                     h('span', { className: 'dpk-target-label' }, '技能安装目标'),
                     h('div', { className: 'dpk-segments dpk-segments-small' },
                       h('button', { type: 'button', className: `dpk-segment ${targetScope === 'global' ? 'dpk-segment-active' : ''}`, onClick: () => setTargetScope('global') }, '全局'),
@@ -828,7 +832,7 @@ window.__ModuleLoader__.load({
                   ),
                 ),
 
-                tab === 'library'
+                !skillsSurface && tab === 'library'
                   ? h('div', { className: 'dpk-stack' },
                       h('div', { className: 'dpk-section-head' },
                         h('h3', { className: 'dpk-subheading' }, '技能'),
@@ -946,7 +950,7 @@ window.__ModuleLoader__.load({
                             );
                           }),
 
-                      h('div', { className: 'dpk-section-head dpk-section-gap' },
+                      ...(skillsSurface ? [] : [h('div', { className: 'dpk-section-head dpk-section-gap' },
                         h('h3', { className: 'dpk-subheading' }, '本机插件'),
                         h('span', { className: 'dpk-muted dpk-small' }, '只保存可装回的 DSH bundle 插件快照'),
                       ),
@@ -979,6 +983,7 @@ window.__ModuleLoader__.load({
                               item.diff ? h('div', { className: 'dpk-row-meta' }, `库对照：${diffCounts(item.diff)}`) : null,
                             );
                           }),
+                      ]),
                     ),
               )
             : null,
@@ -1102,8 +1107,12 @@ window.__ModuleLoader__.load({
       @media (max-width:620px) { .dpk-row { flex-direction:column; } .dpk-row-actions { align-self:flex-end; } .dpk-top { flex-wrap:wrap; } }
     `;
 
-    function PersonalKitSectionRoot() {
-      return h(PersonalKitSection);
+    function PersonalKitPanelRoot() {
+      return h(PersonalKitSection, { surface: 'library' });
+    }
+
+    function PersonalKitSettingsRoot() {
+      return h(PersonalKitSection, { surface: 'skills' });
     }
 
     return {
@@ -1138,7 +1147,7 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('main', () => ctx.slots.register({
           name: 'main',
           key: PANEL_KEY,
-        }, PersonalKitSection));
+        }, PersonalKitPanelRoot));
 
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist',
@@ -1153,7 +1162,7 @@ window.__ModuleLoader__.load({
           order: 46,
           label: '个人技能',
           icon: 'skill',
-        }, PersonalKitSectionRoot));
+        }, PersonalKitSettingsRoot));
       },
     };
   },
