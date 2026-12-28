@@ -426,6 +426,12 @@ test('git: commit, push, clone, fetch and fast-forward', () => withTemp(async (r
   assert.equal(fs.readFileSync(path.join(clone, 'a.txt'), 'utf8'), 'two\n');
   assert.equal(fastForward(clone, 'main').changed, false);
 
+  // Even when the remote has nothing new, a dirty worktree must be reported
+  // rather than disguised as a clean "already up to date" result.
+  fs.writeFileSync(path.join(clone, 'a.txt'), 'uncommitted\n', 'utf8');
+  assert.throws(() => fastForward(clone, 'main'), /未提交改动/);
+  assert.equal(gitRaw(['checkout', '--', 'a.txt'], { cwd: clone }).ok, true);
+
   fs.writeFileSync(path.join(clone, 'a.txt'), 'local\n', 'utf8');
   commitPaths(clone, ['a.txt'], 'local ahead');
   const localOnly = fastForward(clone, 'main');

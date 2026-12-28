@@ -190,6 +190,11 @@ export function fastForward(repoDir, branch = 'main') {
   if (before.ahead > 0 && before.behind > 0) {
     throw new Error('本地分支和远端已经分叉；v0.1.0 只做快进，不会 merge/rebase/force push');
   }
+  // A fetch can be a no-op, but a dirty working tree still makes the
+  // operation unsafe to report as a successful sync. Keep the promise of
+  // "fetch -> fast-forward only" explicit even when behind === 0.
+  const status = gitStatus(repoDir);
+  if (!status.clean) throw new Error('工作树有未提交改动；请先处理这些改动再拉取');
   if (before.behind === 0) {
     return {
       changed: false,
@@ -197,8 +202,6 @@ export function fastForward(repoDir, branch = 'main') {
       message: before.ahead > 0 ? '本地有尚未推送的提交；远端没有新内容，无需拉取' : '已经是最新的',
     };
   }
-  const status = gitStatus(repoDir);
-  if (!status.clean) throw new Error('工作树有未提交改动；请先处理这些改动再拉取');
   const merge = gitRaw(['merge', '--ff-only', `origin/${branch}`], { cwd: repoDir });
   if (!merge.ok) throw gitError(merge, '快进失败');
   return { changed: true, before, after: divergence(repoDir, branch), message: '已快进到远端最新提交' };
