@@ -944,6 +944,15 @@ test('client and manifest: expected slot/route declarations, no prebuilt depende
     true,
     'project context picker should follow the tab strip',
   );
+  const chooseWorkspaceStart = settingsClient.indexOf('function chooseWorkspace(path)');
+  const chooseWorkspaceEnd = settingsClient.indexOf('function ask(', chooseWorkspaceStart);
+  assert.notEqual(chooseWorkspaceStart, -1);
+  assert.notEqual(chooseWorkspaceEnd, -1);
+  assert.equal(
+    settingsClient.slice(chooseWorkspaceStart, chooseWorkspaceEnd).includes("setTab('global')"),
+    false,
+    'switching project context must stay on the project skills tab',
+  );
   assert.match(client, /api\/dsh-personal-kit\/rpc/);
   assert.match(host, /connection\.fetch\.register/);
   assert.match(host, /case 'local-skills'/);

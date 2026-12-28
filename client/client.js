@@ -1062,7 +1062,6 @@ window.__ModuleLoader__.load({
         storeValue(WORKSPACE_STORAGE_KEY, path);
         setNotice(null);
         setModal(null);
-        setTab('global');
         setStatusFilter('all');
         setCollapsedGroups({});
       }
