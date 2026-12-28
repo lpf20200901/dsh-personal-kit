@@ -95,6 +95,11 @@
   bundles 清单都出现 `dsh-personal-kit`；用 `--no-open --port <临时端口>` 启动新版 Web 服务，
   新浏览器标签的侧栏出现「个人库」，点击能打开面板并显示初始 onboarding，无控制台错误。
   验证后停止测试服务、关闭标签并删除临时 `DSH_HOME`。干净 profile 的「个人技能」设置页本轮未再点开。
+- npm 包形态与重启/卸载：`npm pack` 得到 `dsh-personal-kit-0.1.0.tgz`（18 文件、49,985 字节）；
+  另建全新的 `kitpkg` 干净 profile，通过 `dsh plugin --profile kitpkg add file:<tgz>` 安装成功。
+  启动后侧栏与「个人库」onboarding 正常；停掉整个测试服务再启动同一 profile，入口与面板仍在。
+  随后用 `dsh plugin --profile kitpkg remove dsh-personal-kit` 卸载（package.json 的依赖与
+  bundles 中均已移除）；再次启动后侧栏按钮、面板节点和标题全部消失。测试 profile 已删除。
 
 服务层有自动化测试覆盖、但尚未在 UI 实机逐项走的：
 
@@ -105,5 +110,5 @@
 - 真实 GitHub 私有仓库的创建、凭据引导、push/pull（本轮只用了本地临时库）。
 - 第二台机器（真实不同主机）：本轮只验证了同一安装下的全新 `DSH_HOME`/`kitclean` profile。
 - 修复后的 `fastForward` 在「behind=0 且工作树脏」的 UI 路径只由自动化测试覆盖，未在 UI 再跑。
-- 完整重启 DSH 后的持久性；卸载后路由是否残留。
+- 正式日常 `desktop` profile 的完整重启与卸载残留；本轮只在干净 `kitpkg` profile 验证了重启后仍在、CLI 卸载后入口与面板消失。
 - 含凭据的 URL、敏感文件、路径穿越等安全项的 UI 端到端验收（自动化只覆盖可离线测试的部分）。
