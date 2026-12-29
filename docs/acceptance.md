@@ -207,7 +207,9 @@
   服务层 `librarySkills[].targets.{global,project}` 仍供给技能安装目标的精确状态。
 - 插件展示信息：新增 `locale/en.json`、`locale/zh.json`（`meta.title` / `description` / `detail`）、
   `icon.svg`、`docs/DETAIL.md`、`docs/DETAIL.zh.md`、`docs/preview.svg`；`package.json` 的 `exports`
-  增加 `./icon` 与 `./locale/*.json`，`files` 增加 `locale` 与 `icon.svg`。
+  增加 `./icon` 与 `./locale/*.json`，`files` 增加 `locale` 与 `icon.svg`；同时补齐旧插件都有的
+  `repository` / `homepage` / `bugs` 字段（源码仓库名已预留，发布前再确认其可访问）。
+  `npm pack --dry-run` 为 **26 个文件 / 80,218 字节**，新增的 locale、icon、detail 与预览图都在包内。
 - 路由核查：本插件只有 `connection.fetch.register` 注册的认证同源 RPC 路由
   `POST /api/dsh-personal-kit/rpc`，没有单独的 `webServer.register` 路由；旧插件加的是后一种，
   本插件不需要重复加。（`src/host/index.mjs`）
