@@ -141,6 +141,8 @@
 - 自动化：`node test/run-tests.mjs` **21 passed / 0 failed**，`--core` **14 passed / 0 failed**；
   `node --check` 检查客户端、`src/core/skill-admin.mjs`、`src/host/service.mjs`、`src/host/index.mjs` 通过。
   新增 1 条核心测试、1 条服务测试和客户端契约断言，覆盖调用开关字节保真、创建、文件夹/ZIP 导入与越界拒绝。
+- 打包形态：`npm pack --dry-run --json` 为 **20 个文件 / 73,772 字节**，包含新增的 `src/core/skill-admin.mjs`、
+  `client/client.js`、`docs/design.md` 和两份 README，不含 `.tmp` 与 `.npm-cache`。
 - 逐个预设核对：重装插件并刷新后，页面显示「已按 6/6 个 Agent 预设核对：9 个技能至少被一个预设加载，
   7 个未被任何预设加载」；`coding-standards` 的详情列出 standard、chat、ptc、梁神模式、minimal、cordis。
   同页顶部四个统计为本机技能 / DSH 已加载 / 已停用 / 诊断异常。
