@@ -179,3 +179,19 @@
 - 用户已在 GitHub 创建私有仓库；用现有 SSH 配置执行 `git ls-remote <仓库地址>` 退出码 0、没有 ref，
   确认地址可连通且仓库还是空库。仓库地址属于私人配置，不记录到本文件。
 - 到本次记录为止，DSH 的个人库配置还不存在，尚未在界面里新建本地库、连接远端或推送初始提交。
+
+## 2026-12-29 真实 GitHub 私有库：连接、保存、从库安装
+
+- 用户在 DSH 界面创建本地库并连接自己的 GitHub 私有仓库；本地库在
+  `D:\DSH\personal-kit`，分支 `main`，工作树干净、`ahead 0 / behind 0`。
+  初始提交 `26e248c` 已推送到 `origin/main`。
+- 用户把全局技能 `coding-standards` 存入个人库，提交 `a9cfdb5f5450558ecf768669e677d49950cf5257`，
+  `origin/main` 与本地 `main` 相同；库内 `skills/coding-standards/SKILL.md` 为 3418 字节。
+- 发现并修复一个实机 bug：把「技能安装目标」从全局切到当前项目后，按钮仍是禁用的「已同步」。
+  原因：`libraryState` 只按库条目自己的 scope 计算。服务层现在为每条库技能增加
+  `targets = {global, project}`（`exists / synced / diff`），客户端按所选目标显示状态、差异和安装按钮。
+  增加跨 scope 的安装目标回归断言；完整 21/21、核心 14/14，提交 `d2bba0d`。
+- 重装并刷新后复验：项目上下文 `D:\idea2023\ai`，目标切「当前项目」后条目显示「仅在库」并出现可点的「安装…」；
+  预览显示安装到当前项目 `.dsh/skills`，并提示全局仍有同名技能；确认安装后通知成功，目标位置
+  `D:\idea2023\ai\.dsh\skills\coding-standards\SKILL.md` 与库内文件 SHA256 相同（`FD9834B5…408B2C`），
+  项目技能计数 2→3。随后用「个人技能 → 回收站」移入并彻底删除这份测试副本，项目技能回到 2、回收站回到 0。
