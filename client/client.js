@@ -124,6 +124,61 @@ window.__ModuleLoader__.load({
       return names[state] || [state || '未知', 'muted'];
     }
 
+    function compareVersions(left, right) {
+      function parse(value) {
+        const text = String(value ?? '').trim().replace(/^v/iu, '').split('+')[0];
+        const dash = text.indexOf('-');
+        const core = (dash >= 0 ? text.slice(0, dash) : text).split('.').map((part) => {
+          const number = Number.parseInt(part, 10);
+          return Number.isFinite(number) ? number : 0;
+        });
+        const pre = dash >= 0 ? text.slice(dash + 1).split('.') : [];
+        return { core, pre };
+      }
+      const a = parse(left);
+      const b = parse(right);
+      for (let i = 0; i < 3; i += 1) {
+        const x = a.core[i] || 0;
+        const y = b.core[i] || 0;
+        if (x !== y) return x < y ? -1 : 1;
+      }
+      if (!a.pre.length && b.pre.length) return 1;
+      if (a.pre.length && !b.pre.length) return -1;
+      for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i += 1) {
+        const x = a.pre[i];
+        const y = b.pre[i];
+        if (x === undefined) return -1;
+        if (y === undefined) return 1;
+        if (x === y) continue;
+        const nx = /^\d+$/u.test(x) ? Number(x) : null;
+        const ny = /^\d+$/u.test(y) ? Number(y) : null;
+        if (nx !== null && ny !== null) return nx < ny ? -1 : 1;
+        return x < y ? -1 : 1;
+      }
+      return 0;
+    }
+
+    function catalogState(state) {
+      const names = {
+        synced: ['已同步', 'ok'],
+        'library-only': ['可安装', 'info'],
+        'local-only': ['可入库', 'muted'],
+        different: ['有差异', 'warn'],
+        upgrade: ['可升级', 'warn'],
+        outdated: ['库版本较旧', 'warn'],
+        invalid: ['无效', 'error'],
+      };
+      return names[state] || stateLabel(state);
+    }
+
+    function catalogBucket(state) {
+      if (state === 'synced') return 'synced';
+      if (state === 'library-only') return 'available';
+      if (state === 'local-only') return 'local';
+      if (state === 'invalid') return 'invalid';
+      return 'different';
+    }
+
     function badge(text, tone = 'muted', key) {
       return h('span', { className: `dpk-chip dpk-chip-${tone}`, key }, text);
     }
@@ -199,11 +254,11 @@ window.__ModuleLoader__.load({
       const skillsSurface = surface === 'skills';
       return h('div', { className: 'dpk-intro' },
         h('div', { className: 'dpk-kicker' }, 'DSH PERSONAL KIT · 0.1.0'),
-        h('h2', { className: 'dpk-heading' }, skillsSurface ? '个人技能' : '个人技能与插件库'),
+        h('h2', { className: 'dpk-heading' }, skillsSurface ? '个人技能' : '个人库'),
         h('p', { className: 'dpk-muted' },
           skillsSurface
             ? '查看本机技能的生效状态、来源与无效原因；把可管理的技能存回你的个人库。'
-            : '一个由你自己的私有 Git 仓库托管的目录：收纳全局/项目技能与 DSH 插件快照，换电脑时只安装需要的部分。'),
+            : '你的私有 Git 目录里的技能与插件快照，与本机已装资产合在一起看：缺的安装，有的同步，有差异的逐条处理。'),
       );
     }
 
@@ -706,7 +761,6 @@ window.__ModuleLoader__.load({
     }
 
     function PersonalKitSection({ surface = 'library' } = {}) {
-      const skillsSurface = surface === 'skills';
       const workspaces = useWorkspaces();
       const [workspace, setWorkspace] = useState(() => readStored(WORKSPACE_STORAGE_KEY));
       const [data, setData] = useState(null);
@@ -714,8 +768,8 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false);
       const [error, setError] = useState('');
       const [notice, setNotice] = useState(null);
-      const [tab, setTab] = useState(skillsSurface ? 'local' : 'library');
       const [targetScope, setTargetScope] = useState('global');
+      const [assetFilter, setAssetFilter] = useState('all');
       const [query, setQuery] = useState('');
       const [modal, setModal] = useState(null);
       const [showOnboarding, setShowOnboarding] = useState(false);
@@ -766,7 +820,13 @@ window.__ModuleLoader__.load({
         setNotice(null);
         setModal(null);
         setShowRemote(false);
-        setTab(skillsSurface ? 'local' : 'library');
+        setAssetFilter('all');
+      }
+
+      function chooseScope(scope) {
+        setTargetScope(scope);
+        setAssetFilter('all');
+        setNotice(null);
       }
 
       function ask(config) {
@@ -988,19 +1048,141 @@ window.__ModuleLoader__.load({
         });
       }
 
-      const filtered = useMemo(() => {
+      const catalog = useMemo(() => {
         const keyword = query.trim().toLowerCase();
-        function matches(...parts) {
-          if (!keyword) return true;
-          return parts.filter(Boolean).join(' ').toLowerCase().includes(keyword);
+        const scope = targetScope;
+        const projectKey = data?.workspace?.projectKey;
+        const localSkillByAsset = new Map(
+          (data?.localSkills || [])
+            .filter((item) => item.libraryAssetId)
+            .map((item) => [item.libraryAssetId, item]),
+        );
+        const usedLocalSkillIds = new Set();
+        const scopedSkills = [];
+
+        for (const asset of data?.librarySkills || []) {
+          if (asset.scope !== scope) continue;
+          if (scope === 'project' && asset.projectKey !== projectKey) continue;
+          const local = localSkillByAsset.get(asset.assetId) || null;
+          if (local) usedLocalSkillIds.add(local.localId);
+          let state = asset.valid === false ? 'invalid' : 'library-only';
+          if (asset.valid !== false && local) {
+            if (local.valid === false) state = 'invalid';
+            else state = local.libraryState === 'synced' ? 'synced' : 'different';
+          }
+          const text = [asset.name, asset.description, asset.libraryPath, local?.path, local?.description]
+            .filter(Boolean).join(' ').toLowerCase();
+          scopedSkills.push({
+            key: `skill:${asset.assetId}`,
+            kind: 'skill',
+            name: asset.name,
+            description: asset.description || local?.description || '',
+            state,
+            bucket: catalogBucket(state),
+            asset,
+            local,
+            valid: asset.valid !== false && local?.valid !== false,
+            text,
+          });
         }
-        return {
-          librarySkills: (data?.librarySkills || []).filter((item) => matches(item.name, item.description, item.id, item.projectKey)),
-          localSkills: (data?.localSkills || []).filter((item) => matches(item.name, item.description, item.origin)),
-          libraryPlugins: (data?.libraryPlugins || []).filter((item) => matches(item.name, item.description, item.version)),
-          localPlugins: (data?.localPlugins || []).filter((item) => matches(item.name, item.description, item.version)),
+
+        for (const item of data?.localSkills || []) {
+          if (item.scope !== scope) continue;
+          if (scope === 'project' && item.projectKey !== projectKey) continue;
+          if (usedLocalSkillIds.has(item.localId)) continue;
+          if (!item.managed || item.readOnly) continue;
+          const state = item.valid === false ? 'invalid' : 'local-only';
+          const text = [item.name, item.description, item.origin, item.path]
+            .filter(Boolean).join(' ').toLowerCase();
+          scopedSkills.push({
+            key: `skill:${item.localId}`,
+            kind: 'skill',
+            name: item.name,
+            description: item.description || '',
+            state,
+            bucket: catalogBucket(state),
+            asset: null,
+            local: item,
+            valid: item.valid !== false,
+            text,
+          });
+        }
+
+        const scopedPlugins = [];
+        if (scope === 'global') {
+          const usedLocalPluginIds = new Set();
+          const localPluginByName = new Map((data?.localPlugins || []).map((item) => [item.name, item]));
+          for (const asset of data?.libraryPlugins || []) {
+            const local = localPluginByName.get(asset.name) || null;
+            if (local) usedLocalPluginIds.add(local.localId);
+            let state = asset.valid === false ? 'invalid' : 'library-only';
+            if (asset.valid !== false && local) {
+              if (local.valid === false) state = 'invalid';
+              else if (asset.libraryState === 'synced') state = 'synced';
+              else {
+                const cmp = compareVersions(asset.version, local.version);
+                state = cmp > 0 ? 'upgrade' : (cmp < 0 ? 'outdated' : 'different');
+              }
+            }
+            const text = [asset.name, asset.description, asset.version, asset.libraryPath, local?.version, local?.dir]
+              .filter(Boolean).join(' ').toLowerCase();
+            scopedPlugins.push({
+              key: `plugin:${asset.assetId}`,
+              kind: 'plugin',
+              name: asset.name,
+              version: asset.version || '',
+              description: asset.description || local?.description || '',
+              state,
+              bucket: catalogBucket(state),
+              asset,
+              local,
+              valid: asset.valid !== false && local?.valid !== false,
+              text,
+            });
+          }
+          for (const item of data?.localPlugins || []) {
+            if (usedLocalPluginIds.has(item.localId)) continue;
+            const state = item.valid === false ? 'invalid' : 'local-only';
+            const text = [item.name, item.description, item.version, item.dir]
+              .filter(Boolean).join(' ').toLowerCase();
+            scopedPlugins.push({
+              key: `plugin:${item.localId}`,
+              kind: 'plugin',
+              name: item.name,
+              version: item.version || '',
+              description: item.description || '',
+              state,
+              bucket: catalogBucket(state),
+              asset: null,
+              local: item,
+              valid: item.valid !== false,
+              text,
+            });
+          }
+        }
+
+        const all = [...scopedSkills, ...scopedPlugins];
+        const counts = { all: all.length, synced: 0, available: 0, local: 0, different: 0, invalid: 0 };
+        for (const entry of all) counts[entry.bucket] += 1;
+        const visible = (entry) => {
+          if (keyword && !entry.text.includes(keyword)) return false;
+          if (assetFilter !== 'all' && entry.bucket !== assetFilter) return false;
+          return true;
         };
-      }, [data, query]);
+        const order = {
+          synced: 0, upgrade: 1, different: 2, outdated: 3,
+          'library-only': 4, 'local-only': 5, invalid: 6,
+        };
+        const byName = (a, b) => (
+          (order[a.state] ?? 9) - (order[b.state] ?? 9)
+          || String(a.name).localeCompare(String(b.name))
+        );
+        return {
+          skills: scopedSkills.filter(visible).sort(byName),
+          plugins: scopedPlugins.filter(visible).sort(byName),
+          counts,
+        };
+      }, [data, query, targetScope, assetFilter]);
 
       if (loading && !data) {
         return h('div', { className: 'dpk-root' },
@@ -1039,7 +1221,7 @@ window.__ModuleLoader__.load({
       else if (git && !git.error) statusBits.push('未连接远端，只在本机保存');
       if (!git && connected) statusBits.push('还没有 Git 状态');
 
-      const workspacePicker = h('div', { className: 'dpk-workspacebar' },
+      const workspacePicker = h('div', { className: 'dpk-workspacebar dpk-workspacebar-inline' },
         h('div', { className: 'dpk-workspace-label' }, '当前项目上下文'),
         workspaces.length
           ? h('select', {
@@ -1065,6 +1247,147 @@ window.__ModuleLoader__.load({
           `项目根：${data.workspace.projectRoot || '（未确定）'}`),
       );
 
+      function renderSkill(entry) {
+        const asset = entry.asset;
+        const local = entry.local;
+        const state = catalogState(entry.state);
+        const rows = [badge(state[0], state[1])];
+        if (local?.valid && local.status) rows.push(statusBadge(local));
+        if (local?.valid && local.invocation && !local.invocation.modelInvocable && !local.invocation.userInvocable) {
+          rows.push(badge('已停用', 'muted'));
+        }
+        let actions = null;
+        if (entry.valid) {
+          const buttons = [];
+          if (asset) {
+            if (entry.state === 'synced') {
+              buttons.push(h('button', {
+                key: 'synced', type: 'button', className: 'dpk-btn dpk-btn-small', disabled: true,
+              }, '已同步'));
+            } else if (asset.valid) {
+              buttons.push(h('button', {
+                key: 'install',
+                type: 'button',
+                className: 'dpk-btn dpk-btn-primary dpk-btn-small',
+                disabled: busy,
+                onClick: () => askInstallSkill(asset),
+                title: '先看预览，再决定是否安装或覆盖本机副本',
+              }, entry.state === 'different' ? '安装库版本…' : '安装…'));
+            }
+            if (entry.state === 'different' && local) {
+              buttons.push(h('button', {
+                key: 'save', type: 'button', className: 'dpk-btn dpk-btn-small', disabled: busy,
+                onClick: () => askSaveSkill(local),
+                title: '把本机这个版本存回个人库（会先预览，再备份覆盖）',
+              }, '存入库…'));
+            }
+          } else if (local) {
+            buttons.push(h('button', {
+              key: 'save', type: 'button', className: 'dpk-btn dpk-btn-primary dpk-btn-small',
+              disabled: busy || !connected,
+              onClick: () => askSaveSkill(local),
+              title: !connected ? '先连接个人库' : '预览后把本机技能写入个人库',
+            }, '存入库…'));
+          }
+          actions = buttons.length ? h('div', { className: 'dpk-inline-actions' }, ...buttons) : null;
+        }
+        return h(AssetRow, {
+          key: entry.key,
+          title: entry.name,
+          badges: rows,
+          actions,
+        },
+          entry.description ? h('div', { className: 'dpk-row-subtitle' }, entry.description) : null,
+          asset ? h('div', { className: 'dpk-row-meta' }, `库内：${asset.libraryPath}`) : null,
+          local ? h('div', { className: 'dpk-row-meta' }, `本机：${local.path || local.origin}`) : null,
+          local?.diff ? h('div', { className: 'dpk-row-meta dpk-diff-inline' }, `内容差异：${diffCounts(local.diff)}`) : null,
+          local?.status === 'overridden' && local.effectivePath
+            ? h('div', { className: 'dpk-row-meta' }, `实际生效副本：${local.effectivePath}`)
+            : null,
+          entry.valid
+            ? null
+            : h('div', { className: 'dpk-errors' },
+                [...(asset?.errors || []), ...(local?.errors || [])].join('；') || '这个条目无效'),
+        );
+      }
+
+      function renderPlugin(entry) {
+        const asset = entry.asset;
+        const local = entry.local;
+        const state = catalogState(entry.state);
+        const rows = [entry.state === 'synced' ? badge('已安装', 'ok') : badge(state[0], state[1])];
+        if (local) rows.push(badge(local.enabled ? '已启用' : '未启用', local.enabled ? 'ok' : 'muted'));
+        let actions = null;
+        if (entry.valid) {
+          const buttons = [];
+          if (entry.state === 'synced') {
+            buttons.push(h('button', {
+              key: 'installed', type: 'button', className: 'dpk-btn dpk-btn-small', disabled: true,
+            }, '已安装'));
+          } else if (entry.state === 'upgrade' && asset) {
+            buttons.push(h('button', {
+              key: 'upgrade', type: 'button', className: 'dpk-btn dpk-btn-primary dpk-btn-small', disabled: busy,
+              onClick: () => askInstallPlugin(asset),
+              title: '先看预览，再交给 DSH 官方插件管理器升级',
+            }, `升级到 ${asset.version}…`));
+          } else if (entry.state === 'outdated' && local) {
+            buttons.push(h('button', {
+              key: 'save', type: 'button', className: 'dpk-btn dpk-btn-primary dpk-btn-small', disabled: busy,
+              onClick: () => askSavePlugin(local),
+              title: '本机版本比库里的新，先预览快照再存入库',
+            }, '更新库快照…'));
+          } else if (entry.state === 'different' && asset && local) {
+            buttons.push(h('button', {
+              key: 'install', type: 'button', className: 'dpk-btn dpk-btn-primary dpk-btn-small', disabled: busy,
+              onClick: () => askInstallPlugin(asset),
+              title: '先看预览，再交给 DSH 官方插件管理器安装库里的同版本快照',
+            }, '安装库版本…'));
+            buttons.push(h('button', {
+              key: 'save', type: 'button', className: 'dpk-btn dpk-btn-small', disabled: busy,
+              onClick: () => askSavePlugin(local),
+              title: '把本机快照存回个人库（会先预览）',
+            }, '用本机更新库…'));
+          } else if (entry.state === 'library-only' && asset) {
+            buttons.push(h('button', {
+              key: 'install', type: 'button', className: 'dpk-btn dpk-btn-primary dpk-btn-small', disabled: busy,
+              onClick: () => askInstallPlugin(asset),
+              title: '先看预览，再交给 DSH 官方插件管理器',
+            }, '安装…'));
+          } else if (entry.state === 'local-only' && local) {
+            buttons.push(h('button', {
+              key: 'save', type: 'button', className: 'dpk-btn dpk-btn-primary dpk-btn-small', disabled: busy,
+              onClick: () => askSavePlugin(local),
+              title: '预览后保存这个已安装插件的快照',
+            }, '存入库…'));
+          }
+          actions = buttons.length ? h('div', { className: 'dpk-inline-actions' }, ...buttons) : null;
+        }
+        const versionLine = local?.version && asset?.version && local.version !== asset.version
+          ? `本机 @${local.version} → 库 @${asset.version}`
+          : null;
+        return h(AssetRow, {
+          key: entry.key,
+          title: `${entry.name}${entry.version ? ` @${entry.version}` : ''}`,
+          badges: rows,
+          actions,
+        },
+          entry.description ? h('div', { className: 'dpk-row-subtitle' }, entry.description) : null,
+          versionLine ? h('div', { className: 'dpk-row-meta dpk-diff-inline' }, versionLine) : null,
+          asset ? h('div', { className: 'dpk-row-meta' }, `库内：${asset.libraryPath} · ${asset.fileCount || 0} 个文件`) : null,
+          local ? h('div', { className: 'dpk-row-meta' }, `本机：${local.dir || ''}`) : null,
+          local?.diff ? h('div', { className: 'dpk-row-meta' }, `快照差异：${diffCounts(local.diff)}`) : null,
+          local?.source ? h('div', { className: 'dpk-row-meta' }, `来源写法：${local.source}`) : null,
+          entry.valid
+            ? null
+            : h('div', { className: 'dpk-errors' },
+                [...(asset?.errors || []), ...(local?.errors || [])].join('；') || '这个条目无效'),
+        );
+      }
+
+      const scopeCounts = targetScope === 'global'
+        ? { label: '全局', note: '跨项目可用的技能，加上当前 profile 已安装的插件快照。' }
+        : { label: '当前项目', note: '只影响当前项目的 .dsh/skills；项目上下文跟这里走。' };
+
       return h('div', { className: 'dpk-root' },
         h('div', { className: 'dpk-top' },
           intro(surface),
@@ -1078,7 +1401,6 @@ window.__ModuleLoader__.load({
             }, '刷新'),
           ),
         ),
-        workspacePicker,
         h('div', { className: 'dpk-scroll' },
           notice
             ? h('div', { className: `dpk-notice dpk-notice-${notice.kind}` },
@@ -1148,190 +1470,70 @@ window.__ModuleLoader__.load({
                     : null,
                 ),
 
-                skillsSurface ? null : h('div', { className: 'dpk-tabs' },
-                  h('button', { type: 'button', className: `dpk-tab ${tab === 'library' ? 'dpk-tab-active' : ''}`, onClick: () => setTab('library') },
-                    '个人库', h('span', { className: 'dpk-count' }, (data.librarySkills?.length || 0) + (data.libraryPlugins?.length || 0))),
-                  h('button', { type: 'button', className: `dpk-tab ${tab === 'local' ? 'dpk-tab-active' : ''}`, onClick: () => setTab('local') },
-                    '本机资产', h('span', { className: 'dpk-count' }, (data.localSkills?.length || 0) + (data.localPlugins?.length || 0))),
+                h('div', { className: 'dpk-tabs', role: 'tablist', 'aria-label': '资产作用域' },
+                  h('button', {
+                    type: 'button', role: 'tab', 'aria-selected': targetScope === 'global',
+                    className: `dpk-tab ${targetScope === 'global' ? 'dpk-tab-active' : ''}`,
+                    onClick: () => chooseScope('global'),
+                  }, '全局'),
+                  h('button', {
+                    type: 'button', role: 'tab', 'aria-selected': targetScope === 'project',
+                    className: `dpk-tab ${targetScope === 'project' ? 'dpk-tab-active' : ''}`,
+                    onClick: () => chooseScope('project'),
+                  }, '当前项目'),
                 ),
+                h('div', { className: 'dpk-note dpk-scope-note' }, scopeCounts.note),
+                targetScope === 'project' ? workspacePicker : null,
 
                 h('div', { className: 'dpk-toolbar' },
                   h('input', {
                     className: 'dpk-input dpk-search',
                     type: 'search',
                     value: query,
-                    placeholder: '按名称、描述或路径筛选…',
+                    placeholder: '搜索名称、描述、版本或路径…',
                     onChange: (event) => setQuery(event.target.value),
                   }),
-                  skillsSurface ? null : h('div', { className: 'dpk-target' },
-                    h('span', { className: 'dpk-target-label' }, '技能安装目标'),
-                    h('div', { className: 'dpk-segments dpk-segments-small' },
-                      h('button', { type: 'button', className: `dpk-segment ${targetScope === 'global' ? 'dpk-segment-active' : ''}`, onClick: () => setTargetScope('global') }, '全局'),
-                      h('button', { type: 'button', className: `dpk-segment ${targetScope === 'project' ? 'dpk-segment-active' : ''}`, onClick: () => setTargetScope('project') }, '当前项目'),
-                    ),
+                  h('select', {
+                    className: 'dpk-select dpk-status-select',
+                    value: assetFilter,
+                    onChange: (event) => setAssetFilter(event.target.value),
+                    'aria-label': '按状态筛选',
+                  },
+                    h('option', { value: 'all' }, `全部状态（${catalog.counts.all}）`),
+                    h('option', { value: 'available' }, `可安装（${catalog.counts.available}）`),
+                    h('option', { value: 'local' }, `可入库（${catalog.counts.local}）`),
+                    h('option', { value: 'different' }, `有差异 / 可更新（${catalog.counts.different}）`),
+                    h('option', { value: 'synced' }, `已同步（${catalog.counts.synced}）`),
+                    h('option', { value: 'invalid' }, `无效（${catalog.counts.invalid}）`),
                   ),
                 ),
 
-                !skillsSurface && tab === 'library'
-                  ? h('div', { className: 'dpk-stack' },
-                      h('div', { className: 'dpk-section-head' },
-                        h('h3', { className: 'dpk-subheading' }, '技能'),
-                        h('span', { className: 'dpk-muted dpk-small' }, '从库安装到全局 ~/.dsh/skills 或当前项目 .dsh/skills'),
-                      ),
-                      filtered.librarySkills.length === 0
-                        ? h('div', { className: 'dpk-empty' }, query ? '个人库里没有匹配的技能。' : '个人库还没有技能。可以在「本机资产」里把本机技能存进来。')
-                        : filtered.librarySkills.map((asset) => {
-                            const target = asset.targets?.[targetScope];
-                            const targetState = target
-                              ? (target.exists ? (target.synced ? 'synced' : 'different') : 'only-library')
-                              : asset.libraryState;
-                            const state = stateLabel(targetState);
-                            const projectBlocked = targetScope === 'project' && asset.otherProject;
-                            const targetDiff = target ? target.diff : (asset.scope === targetScope ? asset.localDiff : null);
-                            const synced = target
-                              ? target.synced
-                              : (asset.libraryState === 'synced' && !asset.localDiff && asset.scope === targetScope);
-                            const rows = [
-                              badge(`库 ${roleName(asset.scope)}`, 'info'),
-                              badge(state[0], state[1]),
-                            ];
-                            if (asset.otherProject) rows.push(badge('其他项目', 'warn'));
-                            if (!asset.valid) rows.push(badge('无效', 'error'));
-                            return h(AssetRow, {
-                              key: asset.assetId,
-                              title: `${asset.name}${asset.version ? ` @${asset.version}` : ''}`,
-                              badges: rows,
-                              actions: asset.valid
-                                ? h('button', {
-                                    type: 'button',
-                                    className: 'dpk-btn dpk-btn-primary dpk-btn-small',
-                                    disabled: busy || synced || projectBlocked,
-                                    onClick: () => askInstallSkill(asset),
-                                    title: projectBlocked ? '这是其他项目的技能，不能安装到当前项目' : (synced ? '本机已经有相同副本' : '先看预览，再决定是否安装'),
-                                  }, synced ? '已同步' : (projectBlocked ? '项目不匹配' : '安装…'))
-                                : null,
-                            },
-                              asset.description ? h('div', { className: 'dpk-row-subtitle' }, asset.description) : null,
-                              asset.valid
-                                ? h('div', { className: 'dpk-row-meta' },
-                                    asset.libraryPath,
-                                    targetDiff ? h('span', { className: 'dpk-diff-inline' }, ` · 目标位置对照：${diffCounts(targetDiff)}`) : null,
-                                  )
-                                : h('div', { className: 'dpk-errors' }, (asset.errors || []).join('；')),
-                            );
-                          }),
-                      h('div', { className: 'dpk-section-head dpk-section-gap' },
-                        h('h3', { className: 'dpk-subheading' }, '插件快照'),
-                        h('span', { className: 'dpk-muted dpk-small' }, '安装走 DSH 官方插件管理器；快照不含 node_modules'),
-                      ),
-                      filtered.libraryPlugins.length === 0
-                        ? h('div', { className: 'dpk-empty' }, query ? '个人库里没有匹配的插件快照。' : '个人库还没有插件快照。在「本机资产」里保存已安装的插件。')
-                        : filtered.libraryPlugins.map((asset) => {
-                            const state = stateLabel(asset.libraryState);
-                            const synced = asset.libraryState === 'synced' && !asset.localDiff;
-                            return h(AssetRow, {
-                              key: asset.assetId,
-                              title: `${asset.name}${asset.version ? ` @${asset.version}` : ''}`,
-                              badges: [badge('插件', 'info'), badge(state[0], state[1]), !asset.valid ? badge('无效', 'error') : null],
-                              actions: asset.valid
-                                ? h('button', {
-                                    type: 'button',
-                                    className: 'dpk-btn dpk-btn-primary dpk-btn-small',
-                                    disabled: busy || synced,
-                                    onClick: () => askInstallPlugin(asset),
-                                    title: synced ? '本机已经有相同快照' : '先看预览，再交给 DSH 插件管理器',
-                                  }, synced ? '已同步' : '安装…')
-                                : null,
-                            },
-                              asset.description ? h('div', { className: 'dpk-row-subtitle' }, asset.description) : null,
-                              asset.valid
-                                ? h('div', { className: 'dpk-row-meta' },
-                                    `${asset.libraryPath} · ${asset.fileCount} 个文件`,
-                                    asset.localDiff ? h('span', { className: 'dpk-diff-inline' }, ` · 本机对照：${diffCounts(asset.localDiff)}`) : null,
-                                  )
-                                : h('div', { className: 'dpk-errors' }, (asset.errors || []).join('；')),
-                            );
-                          }),
-                    )
-                  : h('div', { className: 'dpk-stack' },
-                      h('div', { className: 'dpk-section-head' },
-                        h('h3', { className: 'dpk-subheading' }, '本机技能'),
-                        h('span', { className: 'dpk-muted dpk-small' }, '按 DSH 优先级列出全局与当前项目可见的技能根'),
-                      ),
-                      filtered.localSkills.length === 0
-                        ? h('div', { className: 'dpk-empty' }, query ? '没有匹配的本机技能。' : '还没有扫描到本机技能。')
-                        : filtered.localSkills.map((item) => {
-                            const state = stateLabel(item.libraryState);
-                            const inLibrary = Boolean(item.libraryState !== 'local' && item.libraryState !== 'only-local' && item.libraryState !== 'read-only' && item.libraryState !== 'invalid');
-                            const canWrite = item.valid && item.managed && !item.readOnly;
-                            const synced = item.libraryState === 'synced';
-                            return h(AssetRow, {
-                              key: item.localId,
-                              title: `${item.name}${item.version ? ` @${item.version}` : ''}`,
-                              badges: [
-                                badge(item.scope === 'other' ? '其他根' : roleName(item.scope), 'muted'),
-                                item.libraryState && item.libraryState !== 'local' ? badge(state[0], state[1]) : null,
-                                item.status && item.status !== 'invalid' ? statusBadge(item) : null,
-                                !item.managed || item.readOnly ? badge('只读', 'muted') : null,
-                              ],
-                              actions: canWrite
-                                ? h('button', {
-                                    type: 'button',
-                                    className: 'dpk-btn dpk-btn-small',
-                                    disabled: busy || !connected || synced,
-                                    onClick: () => askSaveSkill(item),
-                                    title: !connected ? '先连接个人库' : (synced ? '库中已有相同副本' : '预览后把本机技能写入个人库'),
-                                  }, synced ? '已同步' : (item.libraryState === 'different' ? '更新库副本…' : '存入库…'))
-                                : null,
-                            },
-                              item.description ? h('div', { className: 'dpk-row-subtitle' }, item.description) : null,
-                              h('div', { className: 'dpk-row-meta' },
-                                item.origin,
-                                item.path ? ` · ${item.path}` : '',
-                                item.diff ? h('span', { className: 'dpk-diff-inline' }, ` · 库对照：${diffCounts(item.diff)}`) : null,
-                              ),
-                              !item.valid ? h('div', { className: 'dpk-errors' }, (item.errors || []).join('；')) : null,
-                              item.status === 'overridden' && item.effectivePath
-                                ? h('div', { className: 'dpk-row-meta' }, `实际生效副本：${item.effectivePath}`)
-                                : null,
-                            );
-                          }),
+                h('div', { className: 'dpk-stack' },
+                  h('div', { className: 'dpk-section-head' },
+                    h('h3', { className: 'dpk-subheading' }, '技能'),
+                    h('span', { className: 'dpk-muted dpk-small' }, `${scopeCounts.label} · 个人库与本机合并显示，同一条目只出现一次`),
+                  ),
+                  catalog.skills.length === 0
+                    ? h('div', { className: 'dpk-empty' },
+                        query || assetFilter !== 'all'
+                          ? '没有匹配当前筛选的技能。'
+                          : (connected ? '还没有可查看的技能。' : '先连接个人库。'))
+                    : catalog.skills.map(renderSkill),
 
-                      ...(skillsSurface ? [] : [h('div', { className: 'dpk-section-head dpk-section-gap' },
-                        h('h3', { className: 'dpk-subheading' }, '本机插件'),
-                        h('span', { className: 'dpk-muted dpk-small' }, '只保存可装回的 DSH bundle 插件快照'),
-                      ),
-                      filtered.localPlugins.length === 0
-                        ? h('div', { className: 'dpk-empty' }, query ? '没有匹配的本机插件。' : '没有读到当前 profile 的已装插件。')
-                        : filtered.localPlugins.map((item) => {
-                            const state = stateLabel(item.libraryState);
-                            const synced = item.libraryState === 'synced';
-                            return h(AssetRow, {
-                              key: item.localId,
-                              title: `${item.name}${item.version ? ` @${item.version}` : ''}`,
-                              badges: [
-                                badge('插件', 'info'),
-                                item.enabled ? badge('已启用', 'ok') : badge('未启用', 'muted'),
-                                item.libraryState && item.libraryState !== 'local' ? badge(state[0], state[1]) : null,
-                                item.valid ? null : badge('不是可保存的包', 'error'),
-                              ],
-                              actions: h('button', {
-                                type: 'button',
-                                className: 'dpk-btn dpk-btn-small',
-                                disabled: busy || !connected || !item.valid || synced,
-                                onClick: () => askSavePlugin(item),
-                                title: !item.valid ? '缺少合法 package.json 或 bundle 标记' : (synced ? '库中已有相同快照' : '预览后保存插件快照'),
-                              }, synced ? '已同步' : (item.libraryState === 'different' ? '更新库快照…' : '存入库…')),
-                            },
-                              item.description ? h('div', { className: 'dpk-row-subtitle' }, item.description) : null,
-                              h('div', { className: 'dpk-row-meta' }, item.dir || ''),
-                              !item.valid ? h('div', { className: 'dpk-errors' }, (item.errors || []).join('；')) : null,
-                              item.source ? h('div', { className: 'dpk-row-meta' }, `来源写法：${item.source}`) : null,
-                              item.diff ? h('div', { className: 'dpk-row-meta' }, `库对照：${diffCounts(item.diff)}`) : null,
-                            );
-                          }),
-                      ]),
-                    ),
+                  targetScope === 'global'
+                    ? h('div', { className: 'dpk-section-head dpk-section-gap' },
+                        h('h3', { className: 'dpk-subheading' }, '插件'),
+                        h('span', { className: 'dpk-muted dpk-small' }, 'profile 级；安装走 DSH 官方插件管理器，快照不含 node_modules'),
+                      )
+                    : null,
+                  targetScope === 'global'
+                    ? (catalog.plugins.length === 0
+                        ? h('div', { className: 'dpk-empty' },
+                            query || assetFilter !== 'all' ? '没有匹配当前筛选的插件。' : '还没有可查看的插件快照。')
+                        : catalog.plugins.map(renderPlugin))
+                    : h('div', { className: 'dpk-note dpk-scope-note' },
+                        '插件是 profile 级资产，切到「全局」查看和安装。'),
+                ),
               )
             : null,
 
@@ -1347,7 +1549,6 @@ window.__ModuleLoader__.load({
         }),
       );
     }
-
     /**
      * 设置 → 个人技能：只看本机技能。这里不读个人库、远端或插件状态；
      * 个人库的同步和安装入口留在侧栏「个人库」。
@@ -1989,7 +2190,7 @@ window.__ModuleLoader__.load({
     }
 
     const CSS = `
-      .dpk-root { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); display:flex; flex-direction:column; min-height:0; height:100%; font-size:13px; line-height:1.55; }
+      .dpk-root { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-layer-1)); display:flex; flex-direction:column; min-height:0; height:100%; font-size:13px; line-height:1.55; }
       .dpk-top { padding:14px 14px 8px; display:flex; gap:10px; align-items:flex-start; justify-content:space-between; }
       .dpk-top > .dpk-intro { flex:1 1 auto; min-width:0; }
       .dpk-top > .dpk-top-actions { flex:0 0 auto; flex-wrap:nowrap; }

@@ -195,3 +195,31 @@
   预览显示安装到当前项目 `.dsh/skills`，并提示全局仍有同名技能；确认安装后通知成功，目标位置
   `D:\idea2023\ai\.dsh\skills\coding-standards\SKILL.md` 与库内文件 SHA256 相同（`FD9834B5…408B2C`），
   项目技能计数 2→3。随后用「个人技能 → 回收站」移入并彻底删除这份测试副本，项目技能回到 2、回收站回到 0。
+
+## 2026-12-29 个人库统一目录、版本状态与插件展示信息
+
+- 个人库界面改版（用户反馈后）：去掉「个人库 / 本机资产」两页，合并成同一个目录；顶部改为
+  「全局 / 当前项目」两个范围。「当前项目上下文」只出现在当前项目范围内；切换工作区后仍停留在
+  当前项目范围、选择器仍可见（实机验证，`D:\idea2023\ai` → `D:\ai\dsh` → 切回）。
+  全局视图实测 25 条（1 条已同步，24 条可入库），当前项目视图实测 2 条可入库本机技能。
+- 状态与动作：技能有已同步 / 可安装 / 可入库 / 有差异 / 无效；插件有已安装 / 可升级 / 库版本较旧 /
+  可入库 / 用本机更新库。`compareVersions()` 与 `catalogState()`、`catalogBucket()` 已加入客户端；
+  服务层 `librarySkills[].targets.{global,project}` 仍供给技能安装目标的精确状态。
+- 插件展示信息：新增 `locale/en.json`、`locale/zh.json`（`meta.title` / `description` / `detail`）、
+  `icon.svg`、`docs/DETAIL.md`、`docs/DETAIL.zh.md`、`docs/preview.svg`；`package.json` 的 `exports`
+  增加 `./icon` 与 `./locale/*.json`，`files` 增加 `locale` 与 `icon.svg`。
+- 路由核查：本插件只有 `connection.fetch.register` 注册的认证同源 RPC 路由
+  `POST /api/dsh-personal-kit/rpc`，没有单独的 `webServer.register` 路由；旧插件加的是后一种，
+  本插件不需要重复加。（`src/host/index.mjs`）
+- 自动化：`node --check client/client.js` 与 `src/host/service.mjs` 通过；完整 **21 passed / 0 failed**，
+  `--core` **14 passed / 0 failed**。
+- 实机元数据状态：从 DSH 的 `readPluginMeta('dsh-personal-kit', …)` 直接读到了 zh/en 标题描述与
+  icon；插件详情页「包含的组件」显示「个人技能与插件库」。但 **已安装插件列表行仍显示包名
+  `dsh-personal-kit`、顶部简介还是旧英文 package.json 文案**（疑似插件管理器内存中有旧缓存，
+  尚未重启宿主验证；重启后需复看）。
+
+本轮没有走到的：
+
+- 真实版本差（库新于本机 / 库旧于本机）下插件升级、用本机更新库的 UI 点击全流程；核心
+  分类函数已写，服务层只验证了保存、安装和版本列表，未造两个版本在界面上实点。
+- 新版合并目录中「安装库版本 / 存入库 / 用本机更新库」逐按钮实机点击；旧版对应服务的 UI 已验证过。

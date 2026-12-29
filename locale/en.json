@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Personal kit",
+    "description": "Open Personal library in the sidebar to see your private Git-backed skills and plugin snapshots together with what is installed locally: install what is missing, upgrade to newer library items, and save local changes back to the library. Settings → Personal skills manages local skills, invocation switches, trash, and new or imported skills independently of the library. No tokens are stored; Git authentication stays with your local credentials.",
+    "detail": "docs/DETAIL.md"
+  }
+}

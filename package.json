@@ -2,12 +2,15 @@
   "name": "dsh-personal-kit",
   "version": "0.1.0",
   "description": "A private Git-backed library for your skills and DSH plugin snapshots: one catalog, install on demand. Inspired by the UX of dsh-skills-manager and dsh-skillpie; independent implementation, no affiliation.",
+  "icon": "./icon.svg",
   "type": "module",
   "main": "./src/host/index.mjs",
   "exports": {
     ".": "./src/host/index.mjs",
     "./client": "./client/client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"
   },
   "bin": {
@@ -17,7 +20,9 @@
     "bin",
     "src",
     "client",
+    "locale",
     "docs",
+    "icon.svg",
     "cordis.patch.yml",
     "README.md",
     "README.en.md",
