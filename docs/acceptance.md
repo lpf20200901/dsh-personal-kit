@@ -216,9 +216,9 @@
 - 自动化：`node --check client/client.js` 与 `src/host/service.mjs` 通过；完整 **21 passed / 0 failed**，
   `--core` **14 passed / 0 failed**。
 - 实机元数据状态：从 DSH 的 `readPluginMeta('dsh-personal-kit', …)` 直接读到了 zh/en 标题描述与
-  icon；插件详情页「包含的组件」显示「个人技能与插件库」。但 **已安装插件列表行仍显示包名
-  `dsh-personal-kit`、顶部简介还是旧英文 package.json 文案**（疑似插件管理器内存中有旧缓存，
-  尚未重启宿主验证；重启后需复看）。
+  icon；插件详情页「包含的组件」显示「个人技能与插件库」。宿主重启前，已安装插件列表行仍显示包名
+  `dsh-personal-kit`；**DSH 重启后在插件页搜索 `personal`，列表行已显示中文标题「个人技能与插件库」**，
+  说明 locale 元数据只是需要宿主重新读取。
 
 本轮没有走到的：
 
