@@ -1555,12 +1555,12 @@ window.__ModuleLoader__.load({
             });
             text = `已从 ZIP 把技能「${result.name}」导入${scopeLabel}（${result.files} 个文件）。`;
           }
-          setAdminOpen(false);
           setDetail(null);
           setStatusFilter('all');
           setQuery('');
           setTab(payload.scope === 'global' ? 'global' : 'project');
           await refresh();
+          setAdminOpen(false);
           if (result.skipped?.length) text += ` 已跳过 ${result.skipped.length} 个敏感、依赖或链接路径。`;
           setNotice({ kind: 'ok', text });
           return result;
