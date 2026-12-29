@@ -478,6 +478,22 @@ export function createPersonalKitService(options = {}) {
     });
     state.librarySkills = state.librarySkills.map((asset) => {
       if (!asset.valid) return asset;
+      const targetFor = (scope) => {
+        const localTarget = state.localSkills.find((item) => (
+          item.valid
+          && item.name === asset.name
+          && item.scope === scope
+          && (scope === 'global' || item.projectKey === ws.projectKey)
+        ));
+        if (!localTarget) return { exists: false, synced: false, diff: null };
+        const targetDiff = compareSkills(localTarget, asset);
+        return {
+          exists: true,
+          synced: targetDiff.equal,
+          diff: targetDiff.equal ? null : targetDiff,
+        };
+      };
+      const targets = { global: targetFor('global'), project: targetFor('project') };
       const localMatch = state.localSkills.find((item) => sameSkillLocation(item, asset));
       if (!localMatch) {
         return {
@@ -486,6 +502,7 @@ export function createPersonalKitService(options = {}) {
           installable: true,
           targetScope: asset.scope,
           otherProject: asset.scope === 'project' && asset.projectKey !== ws.projectKey,
+          targets,
         };
       }
       const diff = compareSkills(localMatch, asset);
@@ -496,6 +513,7 @@ export function createPersonalKitService(options = {}) {
         installable: true,
         targetScope: asset.scope,
         otherProject: asset.scope === 'project' && asset.projectKey !== ws.projectKey,
+        targets,
       };
     });
 

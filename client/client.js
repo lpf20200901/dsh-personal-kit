@@ -918,13 +918,15 @@ window.__ModuleLoader__.load({
         const scopeText = targetScope === 'global'
           ? '全局 ~/.dsh/skills'
           : `当前项目 ${basename(data.workspace.projectRoot)}/.dsh/skills`;
+        const target = asset.targets?.[targetScope];
+        const targetDiff = target ? target.diff : (asset.scope === targetScope ? asset.localDiff : null);
         const lines = [
           `技能：${asset.name}`,
           `来源：个人库 / ${asset.libraryPath}`,
           `安装到：${scopeText}`,
           '如果目标位置已有同名技能（含旧式单文件），会先备份，再替换为目标技能。',
         ];
-        if (asset.localDiff) lines.push(`与当前生效副本对比：${diffCounts(asset.localDiff)}`);
+        if (targetDiff) lines.push(`与目标位置的现有副本对比：${diffCounts(targetDiff)}`);
         if (asset.otherProject && targetScope === 'project') lines.push('这是个人库里其他项目作用域的技能，不能安装到当前项目。');
         if (asset.otherProject) lines.push('提示：它是为另一个项目收纳的技能；安装到全局会让它在所有项目可用，请确认这是你想要的。');
         const sameName = data.localSkills.filter((item) => item.name === asset.name && item.status === 'effective');
@@ -933,7 +935,7 @@ window.__ModuleLoader__.load({
         }
         ask({
           title: '从个人库安装技能',
-          confirmLabel: asset.localDiff ? '备份并覆盖安装' : '安装技能',
+          confirmLabel: targetDiff ? '备份并覆盖安装' : '安装技能',
           lines,
           run: () => rpc('install-skill', {
             assetId: asset.assetId,
@@ -1179,9 +1181,16 @@ window.__ModuleLoader__.load({
                       filtered.librarySkills.length === 0
                         ? h('div', { className: 'dpk-empty' }, query ? '个人库里没有匹配的技能。' : '个人库还没有技能。可以在「本机资产」里把本机技能存进来。')
                         : filtered.librarySkills.map((asset) => {
-                            const state = stateLabel(asset.libraryState);
+                            const target = asset.targets?.[targetScope];
+                            const targetState = target
+                              ? (target.exists ? (target.synced ? 'synced' : 'different') : 'only-library')
+                              : asset.libraryState;
+                            const state = stateLabel(targetState);
                             const projectBlocked = targetScope === 'project' && asset.otherProject;
-                            const synced = asset.libraryState === 'synced' && !asset.localDiff;
+                            const targetDiff = target ? target.diff : (asset.scope === targetScope ? asset.localDiff : null);
+                            const synced = target
+                              ? target.synced
+                              : (asset.libraryState === 'synced' && !asset.localDiff && asset.scope === targetScope);
                             const rows = [
                               badge(`库 ${roleName(asset.scope)}`, 'info'),
                               badge(state[0], state[1]),
@@ -1206,7 +1215,7 @@ window.__ModuleLoader__.load({
                               asset.valid
                                 ? h('div', { className: 'dpk-row-meta' },
                                     asset.libraryPath,
-                                    asset.localDiff ? h('span', { className: 'dpk-diff-inline' }, ` · 本机对照：${diffCounts(asset.localDiff)}`) : null,
+                                    targetDiff ? h('span', { className: 'dpk-diff-inline' }, ` · 目标位置对照：${diffCounts(targetDiff)}`) : null,
                                   )
                                 : h('div', { className: 'dpk-errors' }, (asset.errors || []).join('；')),
                             );

@@ -932,6 +932,16 @@ test('service: state, save skill, install with backup, plugin snapshot and insta
   assert.equal(state.localSkills.find((item) => item.name === 'glob-skill').libraryState, 'synced');
   assert.equal(state.librarySkills.length, 2);
   assert.equal(state.librarySkills.find((item) => item.name === 'proj-skill').projectKey, 'project');
+  const savedGlobalAsset = state.librarySkills.find((item) => item.name === 'glob-skill');
+  assert.equal(savedGlobalAsset.targets.global.synced, true);
+  assert.equal(savedGlobalAsset.targets.project.exists, false);
+  await service.installSkill({
+    assetId: savedGlobalAsset.assetId,
+    targetScope: 'project',
+    workspace: env.project,
+  });
+  state = await service.getState({ workspace: env.project });
+  assert.equal(state.librarySkills.find((item) => item.name === 'glob-skill').targets.project.synced, true);
   assert.equal(state.localPlugins[0].libraryState, 'only-local');
 
   // Local edit shows as different, and saving again clears the diff.
