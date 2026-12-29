@@ -351,6 +351,344 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function fileSizeText(bytes) {
+      const n = Number(bytes || 0);
+      if (!Number.isFinite(n) || n < 0) return '';
+      if (n < 1024) return `${n} B`;
+      if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+      return `${(n / 1024 / 1024).toFixed(1)} MB`;
+    }
+
+    function invocationNotice(name, invocation) {
+      const model = Boolean(invocation?.modelInvocable);
+      const user = Boolean(invocation?.userInvocable);
+      if (model && user) return `已启用技能「${name}」。`;
+      if (!model && !user) return `已停用技能「${name}」；技能文件仍在原位置。`;
+      return `「${name}」现在是部分启用：模型${model ? '可' : '不可'}自动调用，/ 命令${user ? '可' : '不可'}用。`;
+    }
+
+    function InvocationSwitch({ checked, label, title, disabled, onClick }) {
+      return h('button', {
+        type: 'button',
+        role: 'switch',
+        'aria-checked': Boolean(checked),
+        'aria-label': title,
+        title,
+        disabled,
+        onClick,
+        className: `dpk-switch ${checked ? 'dpk-switch-on' : ''}`,
+      },
+        h('span', { className: 'dpk-switch-track' }, h('span', { className: 'dpk-switch-thumb' })),
+        label ? h('span', { className: 'dpk-switch-label' }, label) : null,
+      );
+    }
+
+    function SkillDetailModal({ detail, busy, onClose, onToggle, onTrash }) {
+      if (!detail) return null;
+      const item = detail.item;
+      const inv = item.invocation || { modelInvocable: true, userInvocable: true };
+      const canEdit = Boolean(item.canEdit) && !detail.loading && !detail.error;
+      const loadedPresets = Array.isArray(item.loadedPresets) ? item.loadedPresets : [];
+      return h('div', {
+        className: 'dpk-backdrop',
+        role: 'dialog',
+        'aria-modal': 'true',
+        onMouseDown: (event) => { if (event.target === event.currentTarget && !busy) onClose(); },
+      },
+        h('div', { className: 'dpk-modal dpk-modal-wide' },
+          h('div', { className: 'dpk-modal-head' },
+            h('div', { className: 'dpk-detail-heading' },
+              h('h3', { className: 'dpk-subheading' }, item.name || item.id || '未命名技能'),
+              h('div', { className: 'dpk-row-badges' },
+                badge(item.scope === 'project' ? '当前项目' : (item.scope === 'global' ? '全局' : '其他来源'), 'muted'),
+                statusBadge(item),
+                item.readOnly ? badge('只读', 'muted') : null,
+                item.valid === false ? badge('诊断异常', 'error') : null,
+              ),
+            ),
+            h('button', {
+              type: 'button',
+              className: 'dpk-icon-btn',
+              'aria-label': '关闭详情',
+              disabled: busy,
+              onClick: onClose,
+            }, '×'),
+          ),
+          h('div', { className: 'dpk-modal-body' },
+            detail.error ? h('div', { className: 'dpk-notice dpk-notice-err' }, detail.error) : null,
+            item.path ? h('div', { className: 'dpk-detail-path' }, item.path) : null,
+            detail.loading
+              ? h('div', { className: 'dpk-empty' }, '正在读取 SKILL.md…')
+              : null,
+            !detail.loading && item.detailError
+              ? h('div', { className: 'dpk-notice dpk-notice-warn' }, item.detailError)
+              : null,
+            !detail.loading && !item.detailError
+              ? h('div', { className: 'dpk-detail-meta' },
+                  `SKILL.md · ${fileSizeText(item.bytes)}${item.modifiedAt ? ` · 最后修改 ${formatTime(item.modifiedAt)}` : ''}`)
+              : null,
+            item.valid === false
+              ? h('div', { className: 'dpk-errors' }, (item.errors || []).join('；'))
+              : null,
+
+            h('div', { className: 'dpk-detail-section' },
+              h('div', { className: 'dpk-detail-section-title' }, '调用权限'),
+              h('p', { className: 'dpk-note' },
+                '只改 SKILL.md 里的调用开关，不删除文件，也不改正文。改动前会备份原文件。'),
+              h('div', { className: 'dpk-detail-switch-row' },
+                h('div', { className: 'dpk-detail-switch-copy' },
+                  h('div', { className: 'dpk-detail-switch-title' }, '模型自动调用'),
+                  h('div', { className: 'dpk-note' }, '允许模型根据描述主动加载这个技能'),
+                ),
+                h(InvocationSwitch, {
+                  checked: inv.modelInvocable,
+                  label: inv.modelInvocable ? '开' : '关',
+                  title: inv.modelInvocable ? '关闭模型自动调用' : '开启模型自动调用',
+                  disabled: busy || !canEdit,
+                  onClick: () => onToggle({ modelInvocable: !inv.modelInvocable }),
+                }),
+              ),
+              h('div', { className: 'dpk-detail-switch-row' },
+                h('div', { className: 'dpk-detail-switch-copy' },
+                  h('div', { className: 'dpk-detail-switch-title' }, '/ 命令可用'),
+                  h('div', { className: 'dpk-note' }, '允许在输入框里用 /技能名 主动调用'),
+                ),
+                h(InvocationSwitch, {
+                  checked: inv.userInvocable,
+                  label: inv.userInvocable ? '开' : '关',
+                  title: inv.userInvocable ? '关闭 / 命令调用' : '开启 / 命令调用',
+                  disabled: busy || !canEdit,
+                  onClick: () => onToggle({ userInvocable: !inv.userInvocable }),
+                }),
+              ),
+              !canEdit
+                ? h('div', { className: 'dpk-note dpk-detail-readonly' },
+                    item.valid === false ? '这个技能文件无效，先修复后才能修改调用权限。' : '这是只读来源，不能在个人技能里修改调用权限。')
+                : null,
+            ),
+
+            loadedPresets.length
+              ? h('div', { className: 'dpk-detail-presets' }, `已在 ${loadedPresets.length} 个预设中加载：${loadedPresets.join('、')}`)
+              : null,
+
+            !detail.loading && item.content
+              ? h('div', { className: 'dpk-detail-section' },
+                  h('div', { className: 'dpk-detail-section-title' }, 'SKILL.md'),
+                  h('pre', { className: 'dpk-skill-code' }, item.content),
+                )
+              : null,
+          ),
+          h('div', { className: 'dpk-modal-actions dpk-detail-actions' },
+            item.canTrash && !detail.loading
+              ? h('button', {
+                  type: 'button',
+                  className: 'dpk-btn dpk-btn-small',
+                  disabled: busy,
+                  onClick: () => onTrash(item),
+                }, '移入回收站…')
+              : null,
+            h('button', {
+              type: 'button',
+              className: 'dpk-btn dpk-btn-small',
+              disabled: busy,
+              onClick: onClose,
+            }, '关闭'),
+          ),
+        ),
+      );
+    }
+
+    function fileToBase64(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const text = String(reader.result || '');
+          const comma = text.indexOf(',');
+          resolve(comma >= 0 ? text.slice(comma + 1) : text);
+        };
+        reader.onerror = () => reject(new Error('读取 ZIP 文件失败'));
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function AddSkillModal({ defaultScope, projectRoot, busy, onClose, onSubmit }) {
+      const [kind, setKind] = useState('new');
+      const [scope, setScope] = useState(defaultScope);
+      const [name, setName] = useState('');
+      const [description, setDescription] = useState('');
+      const [whenToUse, setWhenToUse] = useState('');
+      const [body, setBody] = useState('');
+      const [folder, setFolder] = useState('');
+      const [zipFile, setZipFile] = useState(null);
+      const [error, setError] = useState('');
+      const [localBusy, setLocalBusy] = useState(false);
+      const locked = busy || localBusy;
+
+      async function submit(event) {
+        event.preventDefault();
+        if (locked) return;
+        setError('');
+        setLocalBusy(true);
+        try {
+          let payload;
+          if (kind === 'new') {
+            payload = { kind, name, description, whenToUse, body, scope };
+          } else if (kind === 'folder') {
+            payload = { kind, sourcePath: folder, scope };
+          } else {
+            if (!zipFile) throw new Error('请先选择一个 ZIP 文件');
+            if (zipFile.size > 32 * 1024 * 1024) throw new Error('ZIP 文件超过 32 MB 上限');
+            payload = { kind, zipBase64: await fileToBase64(zipFile), scope };
+          }
+          await onSubmit(payload);
+        } catch (reason) {
+          setError(messageOf(reason));
+        } finally {
+          setLocalBusy(false);
+        }
+      }
+
+      return h('div', {
+        className: 'dpk-backdrop',
+        role: 'dialog',
+        'aria-modal': 'true',
+        onMouseDown: (event) => { if (event.target === event.currentTarget && !locked) onClose(); },
+      },
+        h('form', { className: 'dpk-modal dpk-modal-wide', onSubmit: submit },
+          h('div', { className: 'dpk-modal-head' },
+            h('div', null,
+              h('h3', { className: 'dpk-subheading' }, '新建 / 导入技能'),
+              h('div', { className: 'dpk-note' }, '只会写入本机的全局目录或当前项目的 .dsh/skills，不会动个人库。'),
+            ),
+            h('button', {
+              type: 'button',
+              className: 'dpk-icon-btn',
+              'aria-label': '关闭新建技能',
+              disabled: locked,
+              onClick: onClose,
+            }, '×'),
+          ),
+          h('div', { className: 'dpk-modal-body' },
+            error ? h('div', { className: 'dpk-notice dpk-notice-err' }, error) : null,
+            h('div', { className: 'dpk-add-grid' },
+              h('label', { className: 'dpk-field' },
+                h('span', { className: 'dpk-field-label' }, '方式'),
+                h('select', {
+                  className: 'dpk-select',
+                  value: kind,
+                  onChange: (event) => { setKind(event.target.value); setError(''); },
+                },
+                  h('option', { value: 'new' }, '新建技能'),
+                  h('option', { value: 'folder' }, '从文件夹导入'),
+                  h('option', { value: 'zip' }, '从 ZIP 导入'),
+                ),
+              ),
+              h('label', { className: 'dpk-field' },
+                h('span', { className: 'dpk-field-label' }, '安装位置'),
+                h('select', {
+                  className: 'dpk-select',
+                  value: scope,
+                  onChange: (event) => setScope(event.target.value),
+                },
+                  h('option', { value: 'global' }, '全局 · ~/.dsh/skills'),
+                  h('option', { value: 'project', disabled: !projectRoot }, '当前项目 · .dsh/skills'),
+                ),
+              ),
+            ),
+            h('div', { className: 'dpk-note dpk-add-target' },
+              scope === 'project'
+                ? `目标目录：${projectRoot || '当前项目'}/.dsh/skills`
+                : '目标目录：~/.dsh/skills',
+            ),
+
+            kind === 'new'
+              ? h('div', { className: 'dpk-add-fields' },
+                  h('label', { className: 'dpk-field' },
+                    h('span', { className: 'dpk-field-label' }, '技能名（小写字母、数字、单连字符）'),
+                    h('input', {
+                      className: 'dpk-input',
+                      type: 'text',
+                      value: name,
+                      placeholder: '例如 release-checklist',
+                      spellCheck: false,
+                      autoFocus: true,
+                      onChange: (event) => setName(event.target.value),
+                    }),
+                  ),
+                  h('label', { className: 'dpk-field' },
+                    h('span', { className: 'dpk-field-label' }, '一句话描述（模型靠它判断何时用）'),
+                    h('input', {
+                      className: 'dpk-input',
+                      type: 'text',
+                      value: description,
+                      placeholder: '例如 发布前逐项检查版本、附件和渠道状态',
+                      onChange: (event) => setDescription(event.target.value),
+                    }),
+                  ),
+                  h('label', { className: 'dpk-field' },
+                    h('span', { className: 'dpk-field-label' }, '什么时候用（可选）'),
+                    h('input', {
+                      className: 'dpk-input',
+                      type: 'text',
+                      value: whenToUse,
+                      placeholder: '可选，写给模型看的补充说明',
+                      onChange: (event) => setWhenToUse(event.target.value),
+                    }),
+                  ),
+                  h('label', { className: 'dpk-field' },
+                    h('span', { className: 'dpk-field-label' }, '正文（Markdown，可留空后用编辑器补）'),
+                    h('textarea', {
+                      className: 'dpk-input dpk-textarea',
+                      value: body,
+                      rows: 6,
+                      placeholder: '写下步骤、判据和注意事项…',
+                      onChange: (event) => setBody(event.target.value),
+                    }),
+                  ),
+                )
+              : kind === 'folder'
+                ? h('label', { className: 'dpk-field dpk-add-fields' },
+                    h('span', { className: 'dpk-field-label' }, '技能文件夹路径（里面直接有 SKILL.md）'),
+                    h('input', {
+                      className: 'dpk-input',
+                      type: 'text',
+                      value: folder,
+                      placeholder: '例如 D:\\my-skills\\release-checklist',
+                      spellCheck: false,
+                      onChange: (event) => setFolder(event.target.value),
+                    }),
+                    h('span', { className: 'dpk-note' }, '文件夹会复制进技能目录；同名技能已存在时不会覆盖。'),
+                  )
+                : h('div', { className: 'dpk-add-fields' },
+                    h('label', { className: 'dpk-field' },
+                      h('span', { className: 'dpk-field-label' }, 'ZIP 文件（根目录或单个文件夹里有 SKILL.md）'),
+                      h('input', {
+                        className: 'dpk-input',
+                        type: 'file',
+                        accept: '.zip,application/zip',
+                        onChange: (event) => setZipFile(event.target.files?.[0] || null),
+                      }),
+                    ),
+                    h('span', { className: 'dpk-note' }, zipFile ? `已选择：${zipFile.name}（${fileSizeText(zipFile.size)}）` : '最大 32 MB；不会跟随符号链接或越界路径。'),
+                  ),
+          ),
+          h('div', { className: 'dpk-modal-actions' },
+            h('button', {
+              type: 'button',
+              className: 'dpk-btn dpk-btn-small',
+              disabled: locked,
+              onClick: onClose,
+            }, '取消'),
+            h('button', {
+              type: 'submit',
+              className: 'dpk-btn dpk-btn-primary dpk-btn-small',
+              disabled: locked,
+            }, locked ? '处理中…' : (kind === 'new' ? '创建技能' : '导入技能')),
+          ),
+        ),
+      );
+    }
+
     function AssetRow({ title, subtitle, badges, actions, children }) {
       return h('div', { className: 'dpk-row' },
         h('div', { className: 'dpk-row-main' },
@@ -1018,6 +1356,8 @@ window.__ModuleLoader__.load({
       const [statusFilter, setStatusFilter] = useState('all');
       const [collapsedGroups, setCollapsedGroups] = useState({});
       const [modal, setModal] = useState(null);
+      const [detail, setDetail] = useState(null);
+      const [adminOpen, setAdminOpen] = useState(false);
       const [reloadToken, setReloadToken] = useState(0);
 
       useEffect(() => {
@@ -1135,15 +1475,119 @@ window.__ModuleLoader__.load({
         });
       }
 
+      async function openDetail(item) {
+        if (busy) return;
+        setDetail({ item, loading: true, error: '' });
+        try {
+          const result = await rpc('local-skill-detail', {
+            localId: item.localId,
+            workspace: data.workspace.workspace,
+          });
+          setDetail((previous) => previous && previous.item.localId === item.localId
+            ? { item: { ...item, ...result }, loading: false, error: '' }
+            : previous);
+        } catch (reason) {
+          setDetail((previous) => previous && previous.item.localId === item.localId
+            ? { ...previous, loading: false, error: messageOf(reason) }
+            : previous);
+        }
+      }
+
+      async function toggleInvocation(item, patch) {
+        if (busy) return;
+        setBusy(true);
+        setNotice(null);
+        try {
+          const result = await rpc('set-skill-invocation', {
+            localId: item.localId,
+            workspace: data.workspace.workspace,
+            ...patch,
+          });
+          const next = await refresh();
+          const fresh = next?.localSkills?.find((candidate) => candidate.localId === item.localId);
+          setDetail((previous) => {
+            if (!previous || previous.item.localId !== item.localId) return previous;
+            return fresh ? { ...previous, item: { ...previous.item, ...fresh } } : null;
+          });
+          setNotice({
+            kind: 'ok',
+            text: result.changed
+              ? invocationNotice(result.name || item.name, result.invocation)
+              : '启用状态没有变化。',
+          });
+        } catch (reason) {
+          setNotice({ kind: 'err', text: messageOf(reason) });
+        } finally {
+          setBusy(false);
+        }
+      }
+
+      async function createOrImport(payload) {
+        setBusy(true);
+        setNotice(null);
+        try {
+          const workspacePath = data.workspace.workspace;
+          const scopeLabel = payload.scope === 'global' ? '全局' : '当前项目';
+          let result;
+          let text;
+          if (payload.kind === 'new') {
+            result = await rpc('create-local-skill', {
+              name: payload.name,
+              description: payload.description,
+              whenToUse: payload.whenToUse,
+              body: payload.body,
+              scope: payload.scope,
+              workspace: workspacePath,
+            });
+            text = `已在${scopeLabel}新建技能「${result.name}」。`;
+          } else if (payload.kind === 'folder') {
+            result = await rpc('import-local-skill', {
+              sourcePath: payload.sourcePath,
+              scope: payload.scope,
+              workspace: workspacePath,
+            });
+            text = `已把技能「${result.name}」导入${scopeLabel}（${result.files} 个文件）。`;
+          } else {
+            result = await rpc('import-local-skill-zip', {
+              zipBase64: payload.zipBase64,
+              scope: payload.scope,
+              workspace: workspacePath,
+            });
+            text = `已从 ZIP 把技能「${result.name}」导入${scopeLabel}（${result.files} 个文件）。`;
+          }
+          setAdminOpen(false);
+          setDetail(null);
+          setStatusFilter('all');
+          setQuery('');
+          setTab(payload.scope === 'global' ? 'global' : 'project');
+          await refresh();
+          if (result.skipped?.length) text += ` 已跳过 ${result.skipped.length} 个敏感、依赖或链接路径。`;
+          setNotice({ kind: 'ok', text });
+          return result;
+        } finally {
+          setBusy(false);
+        }
+      }
+
       const stats = useMemo(() => {
         const all = data?.localSkills || [];
         const effectiveAvailable = data?.effectiveAvailable !== false;
+        const presetChecked = Number(data?.loadCheck?.checked) > 0;
+        const loaded = presetChecked
+          ? all.filter((item) => item.valid !== false && item.loadedPresets?.length > 0).length
+          : (effectiveAvailable ? all.filter((item) => item.status === 'effective').length : '—');
+        const unloaded = presetChecked
+          ? all.filter((item) => item.valid !== false && !(item.loadedPresets?.length > 0)).length
+          : all.filter((item) => item.status === 'overridden' || item.status === 'not-discovered').length;
+        const disabled = all.filter((item) => item.valid !== false
+          && item.invocation?.modelInvocable === false
+          && item.invocation?.userInvocable === false).length;
         return {
           total: all.length,
-          effective: effectiveAvailable ? all.filter((item) => item.status === 'effective').length : '—',
-          inactive: effectiveAvailable
-            ? all.filter((item) => item.status === 'overridden' || item.status === 'not-discovered').length
-            : '—',
+          effective: loaded,
+          effectiveLabel: presetChecked ? 'DSH 已加载' : 'DSH 生效中',
+          disabled,
+          unloaded,
           invalid: all.filter((item) => item.valid === false).length,
         };
       }, [data]);
@@ -1155,7 +1599,12 @@ window.__ModuleLoader__.load({
           return parts.filter(Boolean).join(' ').toLowerCase().includes(keyword);
         }
         function statusMatches(item) {
-          if (data?.effectiveAvailable === false) return true;
+          if (statusFilter === 'disabled') {
+            return item.valid !== false
+              && item.invocation?.modelInvocable === false
+              && item.invocation?.userInvocable === false;
+          }
+          if (statusFilter !== 'all' && data?.effectiveAvailable === false) return false;
           return statusFilter === 'all' || item.status === statusFilter;
         }
         const skills = data?.localSkills || [];
@@ -1233,18 +1682,58 @@ window.__ModuleLoader__.load({
       function skillRow(item) {
         const label = item.name || item.id || basename(item.path);
         const canTrash = Boolean(item.canTrash);
+        const canEdit = Boolean(item.valid !== false && item.managed && !item.readOnly);
+        const inv = item.invocation || { modelInvocable: true, userInvocable: true };
+        const fullyEnabled = inv.modelInvocable === true && inv.userInvocable === true;
+        const switchLabel = fullyEnabled ? '已启用' : (!inv.modelInvocable && !inv.userInvocable ? '已停用' : '部分启用');
+        const rowBadges = [statusBadge(item)];
+        if (item.valid !== false) {
+          if (!fullyEnabled) rowBadges.push(badge(switchLabel, inv.modelInvocable || inv.userInvocable ? 'warn' : 'muted'));
+          if (data.loadCheck?.checked) {
+            rowBadges.push(badge(
+              item.loadedPresets?.length ? `预设加载 ×${item.loadedPresets.length}` : '预设未加载',
+              item.loadedPresets?.length ? 'ok' : 'warn',
+            ));
+          }
+        }
         return h(AssetRow, {
           key: item.localId,
-          title: `${label}${item.version ? ` @${item.version}` : ''}`,
-          badges: [statusBadge(item)],
-          actions: canTrash
-            ? h('button', {
-                type: 'button',
-                className: 'dpk-btn dpk-btn-small',
-                disabled: busy,
-                onClick: () => askTrash(item),
-              }, '移入回收站…')
-            : null,
+          title: h('button', {
+            type: 'button',
+            className: 'dpk-skill-title-btn',
+            disabled: busy,
+            title: '查看技能详情',
+            onClick: () => openDetail(item),
+          }, `${label}${item.version ? ` @${item.version}` : ''}`),
+          badges: rowBadges,
+          actions: h('div', { className: 'dpk-inline-actions' },
+            canEdit ? h(InvocationSwitch, {
+              checked: fullyEnabled,
+              label: switchLabel,
+              title: fullyEnabled
+                ? '停用这个技能（同时关闭模型与 / 命令调用）'
+                : '启用这个技能（同时打开模型与 / 命令调用）',
+              disabled: busy,
+              onClick: () => toggleInvocation(item, {
+                modelInvocable: !fullyEnabled,
+                userInvocable: !fullyEnabled,
+              }),
+            }) : null,
+            h('button', {
+              type: 'button',
+              className: 'dpk-btn dpk-btn-small',
+              disabled: busy,
+              onClick: () => openDetail(item),
+            }, '详情'),
+            canTrash
+              ? h('button', {
+                  type: 'button',
+                  className: 'dpk-btn dpk-btn-small',
+                  disabled: busy,
+                  onClick: () => askTrash(item),
+                }, '移入回收站…')
+              : null,
+          ),
           },
           item.description ? h('div', { className: 'dpk-row-subtitle' }, item.description) : null,
           item.path ? h('div', { className: 'dpk-row-meta' }, item.path) : null,
@@ -1355,6 +1844,13 @@ window.__ModuleLoader__.load({
           h('div', { className: 'dpk-top-actions' },
             h('button', {
               type: 'button',
+              className: 'dpk-btn dpk-btn-primary',
+              onClick: () => setAdminOpen(true),
+              disabled: busy || loading,
+              title: '在本机新建或导入一个技能；不涉及个人库',
+            }, '新建 / 导入…'),
+            h('button', {
+              type: 'button',
               className: 'dpk-btn dpk-btn-ghost',
               onClick: () => { refresh(); },
               disabled: busy || loading,
@@ -1389,17 +1885,28 @@ window.__ModuleLoader__.load({
             ),
             h('div', { className: 'dpk-stat' },
               h('div', { className: 'dpk-stat-value' }, stats.effective),
-              h('div', { className: 'dpk-stat-label' }, 'DSH 生效中'),
+              h('div', { className: 'dpk-stat-label' }, stats.effectiveLabel),
             ),
             h('div', { className: 'dpk-stat' },
-              h('div', { className: 'dpk-stat-value' }, stats.inactive),
-              h('div', { className: 'dpk-stat-label' }, '被覆盖 / 未识别'),
+              h('div', { className: 'dpk-stat-value' }, stats.disabled),
+              h('div', { className: 'dpk-stat-label' }, '已停用'),
             ),
             h('div', { className: `dpk-stat${stats.invalid ? ' dpk-stat-warn' : ''}` },
               h('div', { className: 'dpk-stat-value' }, stats.invalid),
               h('div', { className: 'dpk-stat-label' }, '诊断异常'),
             ),
           ),
+          (data.loadCheck?.checked || data.loadCheck?.errors?.length)
+            ? h('div', {
+                className: `dpk-note dpk-loadcheck${data.loadCheck.checked ? '' : ' dpk-note-warn'}`,
+                title: (data.loadCheck.errors || []).join('\n'),
+              },
+                data.loadCheck.checked
+                  ? `已按 ${data.loadCheck.checked}/${data.loadCheck.total} 个 Agent 预设核对：${data.loadCheck.matched} 个技能至少被一个预设加载`
+                    + (stats.unloaded ? `，${stats.unloaded} 个未被任何预设加载` : '')
+                    + (data.loadCheck.errors?.length ? `；${data.loadCheck.errors.length} 个预设读取失败` : '')
+                  : `未能逐个预设核对加载状态：${data.loadCheck.errors?.[0] || '未知原因'}`)
+            : null,
 
           h('div', { className: 'dpk-toolbar' },
             tab !== 'trash'
@@ -1407,14 +1914,12 @@ window.__ModuleLoader__.load({
                   className: 'dpk-select dpk-status-select',
                   value: statusFilter,
                   'aria-label': '按 DSH 生效状态筛选',
-                  disabled: data.effectiveAvailable === false,
-                  title: data.effectiveAvailable === false
-                    ? 'DSH 技能快照不可用，无法按生效状态筛选'
-                    : '按 DSH 当前生效快照筛选',
+                  title: '按 DSH 当前快照或调用开关筛选',
                   onChange: (event) => setStatusFilter(event.target.value),
                 },
                 h('option', { value: 'all' }, '全部状态'),
                 h('option', { value: 'effective' }, 'DSH 生效中'),
+                h('option', { value: 'disabled' }, '已停用'),
                 h('option', { value: 'overridden' }, '被优先级覆盖'),
                 h('option', { value: 'not-discovered' }, 'DSH 未识别'),
                 h('option', { value: 'invalid' }, '无效'),
@@ -1449,6 +1954,20 @@ window.__ModuleLoader__.load({
           onConfirm: confirmModal,
           onCancel: () => { if (!busy) setModal(null); },
         }),
+        h(SkillDetailModal, {
+          detail,
+          busy,
+          onClose: () => { if (!busy) setDetail(null); },
+          onToggle: (patch) => { if (detail) toggleInvocation(detail.item, patch); },
+          onTrash: (item) => { setDetail(null); askTrash(item); },
+        }),
+        adminOpen ? h(AddSkillModal, {
+          defaultScope: tab === 'project' ? 'project' : 'global',
+          projectRoot: data.workspace.projectRoot,
+          busy,
+          onClose: () => { if (!busy) setAdminOpen(false); },
+          onSubmit: createOrImport,
+        }) : null,
       );
     }
 
@@ -1463,6 +1982,8 @@ window.__ModuleLoader__.load({
     const CSS = `
       .dpk-root { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); display:flex; flex-direction:column; min-height:0; height:100%; font-size:13px; line-height:1.55; }
       .dpk-top { padding:14px 14px 8px; display:flex; gap:10px; align-items:flex-start; justify-content:space-between; }
+      .dpk-top > .dpk-intro { flex:1 1 auto; min-width:0; }
+      .dpk-top > .dpk-top-actions { flex:0 0 auto; flex-wrap:nowrap; }
       .dpk-kicker { color:var(--dsw-alias-brand-primary); font-size:10px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; margin-bottom:2px; }
       .dpk-heading { margin:0; font-size:18px; line-height:1.3; font-weight:650; }
       .dpk-subheading { margin:0; font-size:14px; line-height:1.4; font-weight:650; }
@@ -1528,6 +2049,7 @@ window.__ModuleLoader__.load({
       .dpk-stat-value { font-size:16px; line-height:1.25; font-weight:650; font-variant-numeric:tabular-nums; }
       .dpk-stat-label { margin-top:1px; font-size:10px; color:var(--dsw-alias-label-secondary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
       .dpk-stat-warn .dpk-stat-value { color:var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary)); }
+      .dpk-loadcheck { margin:6px 2px 0; overflow-wrap:anywhere; }
       .dpk-toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:10px 0 12px; }
       .dpk-status-select { flex:0 0 auto; width:auto; min-width:106px; max-width:170px; }
       .dpk-search { flex:1; min-width:150px; }
@@ -1539,6 +2061,9 @@ window.__ModuleLoader__.load({
       .dpk-row:hover { border-color:var(--dsw-alias-border-l2); }
       .dpk-row-main { min-width:0; flex:1; }
       .dpk-row-title { font-weight:600; font-size:12px; overflow-wrap:anywhere; }
+      .dpk-skill-title-btn { border:0; padding:0; background:transparent; color:inherit; font:inherit; font-weight:inherit; text-align:left; cursor:pointer; overflow-wrap:anywhere; }
+      .dpk-skill-title-btn:hover:not(:disabled) { text-decoration:underline; }
+      .dpk-skill-title-btn:disabled { cursor:default; }
       .dpk-row-badges { display:flex; gap:4px; flex-wrap:wrap; margin-top:3px; }
       .dpk-chip { display:inline-block; padding:1px 5px; border-radius:999px; font-size:10px; line-height:1.5; white-space:nowrap; border:1px solid transparent; }
       .dpk-chip-muted { background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-secondary); }
@@ -1570,18 +2095,45 @@ window.__ModuleLoader__.load({
       .dpk-notice-text { flex:1; white-space:pre-wrap; }
       .dpk-backdrop { position:fixed; inset:0; z-index:20000; background:rgba(0,0,0,.48); display:flex; align-items:center; justify-content:center; padding:20px; box-sizing:border-box; }
       .dpk-modal { width:min(520px, 100%); max-height:84vh; overflow:auto; border:1px solid var(--dsw-alias-border-l2); border-radius:14px; background:var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-layer-2)); color:var(--dsw-alias-label-primary); box-shadow:0 18px 60px rgba(0,0,0,.35); padding:14px; box-sizing:border-box; }
+      .dpk-modal-wide { width:min(760px, 100%); }
       .dpk-modal-head { display:flex; justify-content:space-between; align-items:center; gap:10px; }
       .dpk-modal-body { margin:9px 0 12px; display:flex; flex-direction:column; gap:5px; }
       .dpk-modal-line { font-size:12px; color:var(--dsw-alias-label-secondary); overflow-wrap:anywhere; white-space:pre-wrap; }
       .dpk-modal-actions { display:flex; justify-content:flex-end; gap:6px; }
+      .dpk-detail-actions { justify-content:space-between; }
+      .dpk-detail-actions > .dpk-btn:last-child { margin-left:auto; }
+      .dpk-detail-heading { min-width:0; display:flex; flex-direction:column; gap:4px; }
+      .dpk-detail-heading .dpk-row-badges { margin-top:0; }
+      .dpk-detail-path { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:11px; color:var(--dsw-alias-label-tertiary); overflow-wrap:anywhere; margin-bottom:6px; }
+      .dpk-detail-meta { font-size:10px; color:var(--dsw-alias-label-tertiary); margin:0 0 4px; }
+      .dpk-detail-section { border-top:1px solid var(--dsw-alias-border-l1); margin-top:10px; padding-top:10px; display:flex; flex-direction:column; gap:6px; }
+      .dpk-detail-section-title { font-size:12px; font-weight:650; }
+      .dpk-detail-switch-row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:6px 8px; border:1px solid var(--dsw-alias-border-l1); border-radius:8px; background:var(--dsw-alias-bg-layer-1); }
+      .dpk-detail-switch-copy { min-width:0; display:flex; flex-direction:column; gap:1px; }
+      .dpk-detail-switch-title { font-size:12px; }
+      .dpk-detail-readonly { margin-top:2px; }
+      .dpk-detail-presets { font-size:11px; color:var(--dsw-alias-label-secondary); margin-top:8px; overflow-wrap:anywhere; }
+      .dpk-skill-code { margin:0; padding:10px; max-height:300px; overflow:auto; border:1px solid var(--dsw-alias-border-l1); border-radius:8px; background:var(--dsw-alias-bg-base); color:var(--dsw-alias-label-primary); font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:11px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; }
+      .dpk-switch { display:inline-flex; align-items:center; gap:5px; border:0; padding:0; background:transparent; color:var(--dsw-alias-label-secondary); font:inherit; font-size:11px; cursor:pointer; white-space:nowrap; }
+      .dpk-switch:disabled { opacity:.55; cursor:default; }
+      .dpk-switch-track { display:inline-block; position:relative; width:26px; height:15px; border-radius:999px; background:var(--dsw-alias-bg-layer-2); border:1px solid var(--dsw-alias-border-l2); box-sizing:border-box; transition:background .12s; }
+      .dpk-switch-thumb { position:absolute; top:1px; left:1px; width:11px; height:11px; border-radius:50%; background:var(--dsw-alias-label-tertiary); transition:transform .12s, background .12s; }
+      .dpk-switch-on .dpk-switch-track { background:var(--dsw-alias-brand-primary); border-color:var(--dsw-alias-brand-primary); }
+      .dpk-switch-on .dpk-switch-thumb { transform:translateX(11px); background:var(--dsw-alias-brand-primary-invert); }
+      .dpk-switch-label { line-height:1.3; }
+      .dpk-add-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+      .dpk-add-fields { display:flex; flex-direction:column; gap:8px; margin-top:8px; }
+      .dpk-add-target { margin-top:7px; }
+      .dpk-textarea { resize:vertical; min-height:100px; line-height:1.55; }
       .dpk-footnote { margin-top:16px; font-size:10px; color:var(--dsw-alias-label-tertiary); line-height:1.5; }
       @media (max-width:620px) {
         .dpk-row { flex-direction:column; }
         .dpk-row-actions { align-self:flex-end; }
         .dpk-top { flex-wrap:wrap; }
         .dpk-stats { grid-template-columns:repeat(2, minmax(0, 1fr)); }
-        .dpk-stat:nth-child(3) { border-left:0; }
+        .dpk-stat:nth-child(odd) { border-left:0; }
         .dpk-stat:nth-child(n+3) { border-top:1px solid var(--dsw-alias-border-l1); }
+        .dpk-add-grid { grid-template-columns:1fr; }
         .dpk-source-path { display:none; }
         .dpk-tab { padding:6px 4px; font-size:11px; }
       }

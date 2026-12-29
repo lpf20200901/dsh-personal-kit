@@ -81,6 +81,7 @@ export function apply(ctx) {
     profileDir: () => getProfileDir(ctx),
     pluginManager: () => getService(ctx, 'pluginManager'),
     skillsService: () => getService(ctx, 'skills'),
+    agentPresets: () => getService(ctx, 'agentPresets'),
   });
 
   async function dispatch(body) {
@@ -130,6 +131,36 @@ export function apply(ctx) {
         return service.installPlugin({ assetId: payload.assetId, workspace: payload.workspace });
       case 'local-skills':
         return service.getLocalSkillsState({ workspace: payload.workspace });
+      case 'local-skill-detail':
+        return service.getLocalSkillDetail({ localId: payload.localId, workspace: payload.workspace });
+      case 'set-skill-invocation':
+        return service.setLocalSkillInvocation({
+          localId: payload.localId,
+          workspace: payload.workspace,
+          modelInvocable: payload.modelInvocable,
+          userInvocable: payload.userInvocable,
+        });
+      case 'create-local-skill':
+        return service.createLocalSkill({
+          name: payload.name,
+          description: payload.description,
+          whenToUse: payload.whenToUse,
+          body: payload.body,
+          scope: payload.scope,
+          workspace: payload.workspace,
+        });
+      case 'import-local-skill':
+        return service.importLocalSkill({
+          sourcePath: payload.sourcePath,
+          scope: payload.scope,
+          workspace: payload.workspace,
+        });
+      case 'import-local-skill-zip':
+        return service.importLocalSkillZip({
+          zipBase64: payload.zipBase64,
+          scope: payload.scope,
+          workspace: payload.workspace,
+        });
       case 'trash-local-skill':
         return service.trashLocalSkill({ localId: payload.localId, workspace: payload.workspace });
       case 'restore-trash-entry':

@@ -34,6 +34,9 @@ import {
 import {
   buildLocalSkillView,
   compareSkills,
+  localSkillRoots,
+  readSkillAt,
+  sameEffectivePath,
   scanLibrarySkills,
   skillManifest,
   validateLibrarySkillName,
@@ -47,12 +50,20 @@ import {
   snapshotPluginToDir,
 } from '../core/plugins.mjs';
 import {
+  assertSkillName,
+  expandHome,
   findProjectRoot,
+  isPathInside,
   normalizeRepoDir,
   projectKeyForWorkspace,
   toPosix,
 } from '../core/paths.mjs';
 import { copyFlatSkill, copyTree } from '../core/files.mjs';
+import {
+  changeSkillInvocationText,
+  createSkillDocument,
+  unpackSkillZip,
+} from '../core/skill-admin.mjs';
 import {
   listTrash,
   moveSkillToTrash,
@@ -181,6 +192,89 @@ export function createPersonalKitService(options = {}) {
     } catch {
       return null;
     }
+  }
+
+  async function agentPresetsService() {
+    try {
+      return optionValue(options.agentPresets) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function collectPresetLoads(skills, cwd) {
+    const registry = await agentPresetsService();
+    if (!registry || typeof registry.list !== 'function' || typeof registry.acquireScope !== 'function') {
+      return { available: false, checked: 0, total: 0, loads: [], errors: [] };
+    }
+    let presets;
+    try {
+      presets = await registry.list();
+    } catch (error) {
+      return { available: false, checked: 0, total: 0, loads: [], errors: [messageOf(error)] };
+    }
+    const list = Array.isArray(presets) ? presets.filter((preset) => preset && typeof preset.id === 'string') : [];
+    const loads = [];
+    const errors = [];
+    let checked = 0;
+    for (const preset of list) {
+      let lease = null;
+      try {
+        lease = await registry.acquireScope(preset.id);
+        const snapshot = await skills.snapshot({ cwd, scope: lease?.key });
+        loads.push({
+          id: preset.id,
+          name: typeof preset.name === 'string' && preset.name ? preset.name : preset.id,
+          skills: Array.isArray(snapshot?.skills) ? snapshot.skills : [],
+        });
+        checked += 1;
+      } catch (error) {
+        errors.push(`${typeof preset.name === 'string' && preset.name ? preset.name : preset.id}: ${messageOf(error)}`);
+      } finally {
+        try {
+          if (typeof lease?.[Symbol.asyncDispose] === 'function') await lease[Symbol.asyncDispose]();
+          else if (typeof lease?.dispose === 'function') await lease.dispose();
+        } catch {
+          // A failed release should not hide the actual snapshot result.
+        }
+      }
+    }
+    return { available: checked > 0, checked, total: list.length, loads, errors };
+  }
+
+  function annotatePresetLoads(items, collected) {
+    if (!collected.checked) {
+      return {
+        items: items.map((item) => ({ ...item, loadedPresets: [] })),
+        loadCheck: {
+          available: false,
+          checked: 0,
+          total: collected.total,
+          matched: 0,
+          errors: collected.errors,
+        },
+      };
+    }
+    const annotated = items.map((item) => {
+      const loadedPresets = item.valid
+        ? collected.loads
+          .filter((preset) => preset.skills.some(
+            (entry) => entry?.name === item.name && sameEffectivePath(item.path, entry?.path),
+          ))
+          .map((preset) => preset.name)
+        : [];
+      return { ...item, loadedPresets };
+    });
+    return {
+      items: annotated,
+      loadCheck: {
+        available: true,
+        checked: collected.checked,
+        total: collected.total,
+        matched: annotated.filter((item) => item.loadedPresets.length > 0).length,
+        errors: collected.errors,
+      },
+    };
   }
 
   async function readLocalPlugins(env) {
@@ -780,17 +874,225 @@ export function createPersonalKitService(options = {}) {
       workspace: ws.workspace,
       effective,
     });
+    const presetLoads = skills && typeof skills.snapshot === 'function'
+      ? await collectPresetLoads(skills, ws.workspace)
+      : { available: false, checked: 0, total: 0, loads: [], errors: [] };
+    const annotated = annotatePresetLoads(view.items, presetLoads);
     return {
       ok: true,
       workspace: ws,
-      localSkills: view.items.map((item) => ({
+      localSkills: annotated.items.map((item) => ({
         ...item,
         canTrash: Boolean(item.managed && !item.readOnly && item.path),
       })),
       trash: listTrash(env.trashDir),
       effectiveAvailable: view.effectiveAvailable,
       effectiveError,
+      loadCheck: annotated.loadCheck,
     };
+  }
+
+  function localSkillFor(env, ws, localId) {
+    if (!localId) throw new Error('缺少技能编号');
+    const view = buildLocalSkillView({
+      home: env.home,
+      agentsHome: env.agentsHome,
+      projectRoot: ws.projectRoot,
+      workspace: ws.workspace,
+    });
+    const item = view.items.find((candidate) => candidate.localId === localId);
+    if (!item) throw new Error('找不到这个本地技能（可能已被移动或删除），请刷新后再试');
+    return item;
+  }
+
+  function managedRootFor(env, ws, scope) {
+    if (scope !== 'global' && scope !== 'project') {
+      throw new Error('请选择把技能放到全局，还是当前项目');
+    }
+    const rootData = localSkillRoots({
+      home: env.home,
+      agentsHome: env.agentsHome,
+      projectRoot: ws.projectRoot,
+      workspace: ws.workspace,
+    });
+    const root = rootData.roots.find((candidate) => candidate.key === (scope === 'global' ? 'user-dsh' : 'project-dsh'));
+    if (!root?.managed || !root.root) throw new Error('没有找到可写入的技能目录');
+    return root;
+  }
+
+  function ensureSkillNameFree(root, name) {
+    assertSkillName(name);
+    const dir = path.join(root.root, name);
+    const flat = path.join(root.root, `${name}.md`);
+    if (fs.existsSync(dir) || fs.existsSync(flat)) {
+      throw new Error(`「${name}」已经存在，不会覆盖；请换个技能名或先移走旧技能`);
+    }
+    return { dir, flat };
+  }
+
+  function copyImportedSkill(env, ws, scope, sourceDir, info) {
+    const root = managedRootFor(env, ws, scope);
+    const target = ensureSkillNameFree(root, info.name);
+    if (isPathInside(sourceDir, target.dir)) {
+      throw new Error('不能把技能导入到它自己的子目录里');
+    }
+    fs.mkdirSync(root.root, { recursive: true });
+    fs.mkdirSync(target.dir);
+    try {
+      const copied = copyTree(sourceDir, target.dir);
+      const check = readSkillAt(target.dir);
+      if (!check.valid) throw new Error(`导入后的技能无效：${check.errors.join('；')}`);
+      return {
+        ok: true,
+        name: check.name,
+        scope,
+        path: target.dir,
+        file: check.file,
+        files: copied.files.length,
+        skipped: copied.skipped,
+      };
+    } catch (error) {
+      fs.rmSync(target.dir, { recursive: true, force: true });
+      throw error;
+    }
+  }
+
+  async function getLocalSkillDetail({ localId, workspace } = {}) {
+    const env = environment();
+    const ws = workspaceInfo(workspace);
+    const item = localSkillFor(env, ws, localId);
+    let content = '';
+    let bytes = 0;
+    let modifiedAt = null;
+    let detailError = '';
+    try {
+      if (!item.file) throw new Error('这个技能没有可直接读取的本地文件');
+      const stat = fs.lstatSync(item.file);
+      if (stat.isSymbolicLink()) throw new Error('不跟随符号链接的技能文件');
+      if (!stat.isFile()) throw new Error('这个技能不是单个 SKILL.md 文件');
+      bytes = stat.size;
+      modifiedAt = stat.mtimeMs;
+      if (bytes > 1024 * 1024) throw new Error('SKILL.md 超过 1 MB，不在面板里展开预览');
+      content = fs.readFileSync(item.file, 'utf8');
+    } catch (error) {
+      detailError = messageOf(error);
+    }
+    return {
+      ok: true,
+      localId: item.localId,
+      name: item.name,
+      path: item.path,
+      file: item.file || null,
+      scope: item.scope,
+      kind: item.kind,
+      status: item.status,
+      valid: item.valid,
+      errors: item.errors || [],
+      invocation: item.invocation || { modelInvocable: true, userInvocable: true },
+      description: item.description || '',
+      whenToUse: item.whenToUse || '',
+      effectivePath: item.effectivePath || null,
+      content,
+      bytes,
+      modifiedAt,
+      detailError,
+      canEdit: Boolean(item.valid && item.managed && !item.readOnly),
+      canTrash: Boolean(item.managed && !item.readOnly && item.path),
+    };
+  }
+
+  async function setLocalSkillInvocation({ localId, workspace, modelInvocable, userInvocable } = {}) {
+    const env = environment();
+    const ws = workspaceInfo(workspace);
+    const modelGiven = modelInvocable !== undefined;
+    const userGiven = userInvocable !== undefined;
+    if ((modelGiven && typeof modelInvocable !== 'boolean') || (userGiven && typeof userInvocable !== 'boolean')) {
+      throw new Error('启用状态必须是布尔值');
+    }
+    const wantsModel = modelGiven;
+    const wantsUser = userGiven;
+    if (!wantsModel && !wantsUser) throw new Error('没有指定要修改的启用状态');
+    const item = localSkillFor(env, ws, localId);
+    if (!item.valid) throw new Error(`这个技能文件无效：${(item.errors || []).join('；')}`);
+    if (!item.managed || item.readOnly) throw new Error('这个技能来自只读技能根，不能在个人技能里修改启用状态');
+    if (!item.file) throw new Error('找不到这个技能的 SKILL.md 文件');
+    const before = fs.readFileSync(item.file, 'utf8');
+    const after = changeSkillInvocationText(before, {
+      modelInvocable: wantsModel ? modelInvocable : undefined,
+      userInvocable: wantsUser ? userInvocable : undefined,
+    });
+    if (after === before) {
+      return { changed: false, localId: item.localId, name: item.name, invocation: item.invocation };
+    }
+    const backup = backupFile(item.file, env.backupRoot, { prefix: `skill-${item.id}` });
+    fs.writeFileSync(item.file, after, 'utf8');
+    const reread = readSkillAt(item.path);
+    if (!reread.valid) {
+      fs.writeFileSync(item.file, before, 'utf8');
+      throw new Error(`修改启用状态后技能校验失败，已回滚：${reread.errors.join('；')}`);
+    }
+    return {
+      changed: true,
+      localId: item.localId,
+      name: reread.name,
+      invocation: reread.invocation,
+      backup,
+    };
+  }
+
+  async function createLocalSkill({ name, description, whenToUse, body, scope, workspace } = {}) {
+    const env = environment();
+    const ws = workspaceInfo(workspace);
+    const id = String(name ?? '').trim();
+    assertSkillName(id);
+    const root = managedRootFor(env, ws, scope);
+    const target = ensureSkillNameFree(root, id);
+    const text = createSkillDocument({ name: id, description, whenToUse, body });
+    fs.mkdirSync(root.root, { recursive: true });
+    fs.mkdirSync(target.dir);
+    try {
+      fs.writeFileSync(path.join(target.dir, 'SKILL.md'), text, { encoding: 'utf8', flag: 'wx' });
+      const check = readSkillAt(target.dir);
+      if (!check.valid) throw new Error(`新建的技能无效：${check.errors.join('；')}`);
+      return { ok: true, name: check.name, scope, path: target.dir, file: check.file };
+    } catch (error) {
+      fs.rmSync(target.dir, { recursive: true, force: true });
+      throw error;
+    }
+  }
+
+  async function importLocalSkill({ sourcePath, scope, workspace } = {}) {
+    const env = environment();
+    const ws = workspaceInfo(workspace);
+    const source = expandHome(String(sourcePath ?? ''), env.home);
+    if (!String(sourcePath ?? '').trim()) throw new Error('请填写要导入的文件夹路径');
+    let stat;
+    try {
+      stat = fs.lstatSync(source);
+    } catch {
+      throw new Error(`找不到要导入的文件夹：${source}`);
+    }
+    if (stat.isSymbolicLink()) throw new Error('请选择文件夹本身，不要选择符号链接');
+    if (!stat.isDirectory()) throw new Error('要导入的路径必须是一个文件夹（里面直接有 SKILL.md）');
+    const info = readSkillAt(source);
+    if (!info.valid) throw new Error(`要导入的技能无效：${(info.errors || []).join('；')}`);
+    return copyImportedSkill(env, ws, scope, source, info);
+  }
+
+  async function importLocalSkillZip({ zipBase64, scope, workspace } = {}) {
+    const env = environment();
+    const ws = workspaceInfo(workspace);
+    const value = String(zipBase64 ?? '');
+    if (!value) throw new Error('请选择一个 ZIP 文件');
+    if (value.length > 46 * 1024 * 1024) throw new Error('ZIP 文件超过 32 MB 上限');
+    const unpacked = unpackSkillZip(Buffer.from(value, 'base64'));
+    try {
+      const info = readSkillAt(unpacked.skillDir);
+      if (!info.valid) throw new Error(`ZIP 里的技能无效：${(info.errors || []).join('；')}`);
+      return copyImportedSkill(env, ws, scope, unpacked.skillDir, info);
+    } finally {
+      fs.rmSync(unpacked.stageDir, { recursive: true, force: true });
+    }
   }
 
   async function trashLocalSkill({ localId, workspace } = {}) {
@@ -837,6 +1139,11 @@ export function createPersonalKitService(options = {}) {
     savePlugin,
     installPlugin,
     getLocalSkillsState,
+    getLocalSkillDetail,
+    setLocalSkillInvocation,
+    createLocalSkill,
+    importLocalSkill,
+    importLocalSkillZip,
     trashLocalSkill,
     restoreTrashSkill,
     purgeTrashSkill,

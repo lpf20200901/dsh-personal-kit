@@ -77,6 +77,11 @@ import {
   purgeTrashEntry,
   restoreTrashEntry,
 } from '../src/core/trash.mjs';
+import {
+  changeSkillInvocationText,
+  createSkillDocument,
+  unpackSkillZip,
+} from '../src/core/skill-admin.mjs';
 import { createPersonalKitService } from '../src/host/service.mjs';
 import { apply as applyHost } from '../src/host/index.mjs';
 
@@ -140,6 +145,46 @@ function makeBareRemote(root) {
   const head = gitRaw(['symbolic-ref', 'HEAD', 'refs/heads/main'], { cwd: remote });
   assert.equal(head.ok, true, head.stderr);
   return remote;
+}
+
+function makeStoreZip(entries) {
+  const chunks = [];
+  const central = [];
+  let offset = 0;
+  for (const { name, data } of entries) {
+    const nameBytes = Buffer.from(name, 'utf8');
+    const content = Buffer.from(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x0800, 6);
+    local.writeUInt16LE(0, 8);
+    local.writeUInt32LE(0, 14);
+    local.writeUInt32LE(content.length, 18);
+    local.writeUInt32LE(content.length, 22);
+    local.writeUInt16LE(nameBytes.length, 26);
+    chunks.push(local, nameBytes, content);
+    const record = Buffer.alloc(46);
+    record.writeUInt32LE(0x02014b50, 0);
+    record.writeUInt16LE(20, 4);
+    record.writeUInt16LE(20, 6);
+    record.writeUInt16LE(0x0800, 8);
+    record.writeUInt16LE(0, 10);
+    record.writeUInt32LE(content.length, 20);
+    record.writeUInt32LE(content.length, 24);
+    record.writeUInt16LE(nameBytes.length, 28);
+    record.writeUInt32LE(offset, 42);
+    central.push(record, nameBytes);
+    offset += local.length + nameBytes.length + content.length;
+  }
+  const cd = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(cd.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...chunks, cd, end]);
 }
 
 // Keep commit tests deterministic even on a machine without global Git identity.
@@ -292,6 +337,60 @@ test('skills: manifests compare flat and directory forms', () => withTemp(async 
   assert.equal(validateLibrarySkillName(dirRead), 'flat-skill');
   assert.throws(() => validateLibrarySkillName({ valid: false, errors: ['bad'] }), /技能无效/);
   assert.throws(() => validateLibrarySkillName({ valid: true, name: 'x', id: 'y' }), /不一致/);
+}));
+
+test('skill-admin: invocation flags preserve bytes; create a document and unpack a ZIP', () => withTemp(async (root) => {
+  const original = '\uFEFF---\r\nname: flag-skill\r\ndescription: x\r\n---\r\n# Body\r\n';
+  const disabled = changeSkillInvocationText(original, { modelInvocable: false });
+  assert.equal(
+    disabled,
+    '\uFEFF---\r\nname: flag-skill\r\ndescription: x\r\ndisable-model-invocation: true\r\n---\r\n# Body\r\n',
+  );
+  const both = changeSkillInvocationText(disabled, { userInvocable: false });
+  assert.equal(both.includes('disable-model-invocation: true\r\nuser-invocable: false\r\n'), true);
+  const reopened = changeSkillInvocationText(both, { modelInvocable: true, userInvocable: true });
+  assert.equal(reopened.includes('disable-model-invocation: false\r\nuser-invocable: true\r\n'), true);
+  assert.equal(reopened.startsWith('\uFEFF'), true);
+  assert.equal(reopened.includes('\r\n'), true);
+  assert.equal(changeSkillInvocationText(original, {}), original);
+  assert.throws(() => changeSkillInvocationText('# no frontmatter\n', { modelInvocable: false }), /frontmatter/);
+  assert.throws(() => changeSkillInvocationText('---\nname: x\n', { modelInvocable: false }), /结束/);
+
+  const dir = path.join(root, 'created', 'new-skill');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'SKILL.md'), createSkillDocument({
+    name: 'new-skill',
+    description: 'hello: world',
+    whenToUse: 'use when needed',
+    body: '# New skill\n\nSteps here.\n',
+  }), 'utf8');
+  const read = readSkillAt(dir);
+  assert.equal(read.valid, true);
+  assert.equal(read.description, 'hello: world');
+  assert.equal(read.whenToUse, 'use when needed');
+  assert.deepEqual(read.invocation, { userInvocable: true, modelInvocable: true });
+  assert.throws(() => createSkillDocument({ name: 'Bad Name', description: 'x' }), /技能名不合法/);
+
+  const skillText = '---\nname: zip-skill\ndescription: from zip\n---\n# Zip skill\n';
+  const zip = makeStoreZip([
+    { name: 'wrapped-skill/SKILL.md', data: skillText },
+    { name: 'wrapped-skill/notes.txt', data: 'notes\n' },
+  ]);
+  const unpacked = unpackSkillZip(zip);
+  try {
+    const zipped = readSkillAt(unpacked.skillDir);
+    assert.equal(zipped.valid, true);
+    assert.equal(zipped.name, 'zip-skill');
+    assert.equal(fs.readFileSync(path.join(unpacked.skillDir, 'notes.txt'), 'utf8'), 'notes\n');
+  } finally {
+    fs.rmSync(unpacked.stageDir, { recursive: true, force: true });
+  }
+  assert.throws(() => unpackSkillZip(makeStoreZip([{ name: '../evil.md', data: 'x' }])), /越界/);
+  assert.throws(() => unpackSkillZip(makeStoreZip([
+    { name: 'one/SKILL.md', data: skillText },
+    { name: 'two/SKILL.md', data: skillText },
+  ])), /根目录或单个文件夹/);
+  assert.throws(() => unpackSkillZip(Buffer.from('not a zip')), /ZIP/);
 }));
 
 test('files: excludes dependencies, VCS and obvious secrets', () => withTemp(async (root) => {
@@ -645,6 +744,144 @@ test('service: personal skills stay local and independent from a personal librar
   assert.equal(fs.existsSync(globalSkill), false);
 }));
 
+test('service: local skill detail, invocation switches, create and imports stay local', () => withTemp(async (root) => {
+  const env = serviceFixture(root);
+  fs.mkdirSync(path.join(env.project, '.git'), { recursive: true });
+  const globalSkill = path.join(env.home, 'skills', 'glob-skill');
+  writeSkill(globalSkill, { name: 'glob-skill', description: 'global skill' });
+  const disposed = [];
+  const service = createPersonalKitService({
+    ...env,
+    workspace: env.project,
+    skillsService: {
+      async snapshot(options = {}) {
+        if (!options.scope || options.scope.id === 'p-one') {
+          return { skills: [{ name: 'glob-skill', path: globalSkill }] };
+        }
+        return { skills: [] };
+      },
+    },
+    agentPresets: {
+      async list() {
+        return [{ id: 'p-one', name: '默认预设' }, { id: 'p-two', name: '另一个预设' }];
+      },
+      async acquireScope(id) {
+        return {
+          key: { id },
+          async [Symbol.asyncDispose]() { disposed.push(id); },
+        };
+      },
+    },
+  });
+
+  let state = await service.getLocalSkillsState({ workspace: env.project });
+  const globalItem = state.localSkills.find((item) => item.name === 'glob-skill');
+  assert.equal(state.loadCheck.available, true);
+  assert.equal(state.loadCheck.checked, 2);
+  assert.equal(state.loadCheck.total, 2);
+  assert.equal(state.loadCheck.matched, 1);
+  assert.deepEqual(globalItem.loadedPresets, ['默认预设']);
+  assert.deepEqual(disposed.sort(), ['p-one', 'p-two']);
+
+  const detail = await service.getLocalSkillDetail({ localId: globalItem.localId, workspace: env.project });
+  assert.equal(detail.valid, true);
+  assert.equal(detail.content.includes('# glob-skill'), true);
+  assert.equal(detail.canEdit, true);
+  assert.equal(detail.invocation.modelInvocable, true);
+
+  const changed = await service.setLocalSkillInvocation({
+    localId: globalItem.localId,
+    workspace: env.project,
+    modelInvocable: false,
+  });
+  assert.equal(changed.changed, true);
+  assert.equal(changed.invocation.modelInvocable, false);
+  assert.equal(changed.invocation.userInvocable, true);
+  assert.equal(fs.existsSync(changed.backup), true);
+  assert.match(fs.readFileSync(path.join(globalSkill, 'SKILL.md'), 'utf8'), /disable-model-invocation: true/);
+  const sameAgain = await service.setLocalSkillInvocation({
+    localId: globalItem.localId,
+    workspace: env.project,
+    modelInvocable: false,
+  });
+  assert.equal(sameAgain.changed, false);
+  await service.setLocalSkillInvocation({
+    localId: globalItem.localId,
+    workspace: env.project,
+    userInvocable: false,
+  });
+  state = await service.getLocalSkillsState({ workspace: env.project });
+  const stopped = state.localSkills.find((item) => item.name === 'glob-skill');
+  assert.equal(stopped.invocation.modelInvocable, false);
+  assert.equal(stopped.invocation.userInvocable, false);
+  assert.deepEqual(stopped.loadedPresets, ['默认预设']);
+  await assert.rejects(() => service.setLocalSkillInvocation({
+    localId: globalItem.localId,
+    workspace: env.project,
+    modelInvocable: 'yes',
+  }), /布尔值/);
+  await assert.rejects(() => service.getLocalSkillDetail({
+    localId: 'not-a-local-id',
+    workspace: env.project,
+  }), /找不到这个本地技能/);
+
+  const created = await service.createLocalSkill({
+    name: 'created-skill',
+    description: 'made here',
+    whenToUse: 'only in tests',
+    body: '# Created\n',
+    scope: 'global',
+    workspace: env.project,
+  });
+  assert.equal(created.name, 'created-skill');
+  assert.equal(fs.existsSync(path.join(env.home, 'skills', 'created-skill', 'SKILL.md')), true);
+  assert.match(fs.readFileSync(path.join(env.home, 'skills', 'created-skill', 'SKILL.md'), 'utf8'), /whenToUse: "only in tests"/);
+  await assert.rejects(() => service.createLocalSkill({
+    name: 'created-skill',
+    description: 'again',
+    scope: 'global',
+    workspace: env.project,
+  }), /已经存在/);
+
+  const folderSource = path.join(root, 'folder-source');
+  writeSkill(folderSource, { name: 'folder-skill', description: 'folder import', body: '# Folder\n' });
+  const imported = await service.importLocalSkill({
+    sourcePath: folderSource,
+    scope: 'project',
+    workspace: env.project,
+  });
+  assert.equal(imported.name, 'folder-skill');
+  assert.equal(imported.files >= 1, true);
+  assert.equal(fs.existsSync(path.join(env.project, '.dsh', 'skills', 'folder-skill', 'SKILL.md')), true);
+  await assert.rejects(() => service.importLocalSkill({
+    sourcePath: folderSource,
+    scope: 'project',
+    workspace: env.project,
+  }), /已经存在/);
+
+  const zip = makeStoreZip([{
+    name: 'bundle/SKILL.md',
+    data: '---\nname: zip-skill\ndescription: zip import\n---\n# Zip\n',
+  }]);
+  const zipImported = await service.importLocalSkillZip({
+    zipBase64: zip.toString('base64'),
+    scope: 'project',
+    workspace: env.project,
+  });
+  assert.equal(zipImported.name, 'zip-skill');
+  assert.equal(fs.existsSync(path.join(env.project, '.dsh', 'skills', 'zip-skill', 'SKILL.md')), true);
+  await assert.rejects(() => service.importLocalSkillZip({
+    zipBase64: zip.toString('base64'),
+    scope: 'project',
+    workspace: env.project,
+  }), /已经存在/);
+  await assert.rejects(() => service.importLocalSkillZip({
+    zipBase64: Buffer.from('not a zip').toString('base64'),
+    scope: 'global',
+    workspace: env.project,
+  }), /ZIP/);
+}));
+
 test('service: state, save skill, install with backup, plugin snapshot and install', () => withTemp(async (root) => {
   const env = serviceFixture(root);
   fs.mkdirSync(path.join(env.project, '.git'), { recursive: true });
@@ -914,7 +1151,17 @@ test('client and manifest: expected slot/route declarations, no prebuilt depende
   assert.notEqual(settingsStart, -1);
   assert.notEqual(settingsEnd, -1);
   const settingsClient = client.slice(settingsStart, settingsEnd);
-  for (const type of ['local-skills', 'trash-local-skill', 'restore-trash-entry', 'purge-trash-entry']) {
+  for (const type of [
+    'local-skills',
+    'local-skill-detail',
+    'set-skill-invocation',
+    'create-local-skill',
+    'import-local-skill',
+    'import-local-skill-zip',
+    'trash-local-skill',
+    'restore-trash-entry',
+    'purge-trash-entry',
+  ]) {
     assert.match(settingsClient, new RegExp(`rpc\\('${type}'`));
   }
   for (const tied of ["rpc('state'", "rpc('save-skill'", "rpc('install-skill'", "rpc('sync-library'", "rpc('save-plugin'"]) {
@@ -923,13 +1170,20 @@ test('client and manifest: expected slot/route declarations, no prebuilt depende
   assert.match(client, /全局技能/);
   assert.match(client, /项目技能/);
   assert.match(client, /移入回收站/);
-  for (const label of ['全部状态', 'DSH 生效中', '被优先级覆盖', 'DSH 未识别', '诊断异常']) {
+  for (const label of ['全部状态', 'DSH 生效中', '已停用', '被优先级覆盖', 'DSH 未识别', '诊断异常']) {
     assert.match(settingsClient, new RegExp(label), `personal skills should expose ${label}`);
   }
   for (const marker of ['dpk-stats', 'dpk-source-group', 'collapsedGroups', 'const sourceGroups = new Map']) {
     assert.equal(settingsClient.includes(marker), true, `personal skills should include ${marker}`);
   }
   assert.match(settingsClient, /tab === 'project' \? workspacePicker : null/);
+  assert.match(client, /function SkillDetailModal\(/);
+  assert.match(client, /function AddSkillModal\(/);
+  assert.match(client, /新建 \/ 导入…/);
+  assert.match(client, /模型自动调用/);
+  assert.match(client, /SKILL\.md/);
+  assert.match(settingsClient, /data\.loadCheck/);
+  assert.match(settingsClient, /loadedPresets/);
   const settingsReturnStart = settingsClient.lastIndexOf("return h('div', { className: 'dpk-root' }");
   const settingsScrollStart = settingsClient.indexOf("h('div', { className: 'dpk-scroll' }", settingsReturnStart);
   assert.notEqual(settingsReturnStart, -1);
@@ -956,6 +1210,11 @@ test('client and manifest: expected slot/route declarations, no prebuilt depende
   assert.match(client, /api\/dsh-personal-kit\/rpc/);
   assert.match(host, /connection\.fetch\.register/);
   assert.match(host, /case 'local-skills'/);
+  assert.match(host, /case 'local-skill-detail'/);
+  assert.match(host, /case 'set-skill-invocation'/);
+  assert.match(host, /case 'create-local-skill'/);
+  assert.match(host, /case 'import-local-skill'/);
+  assert.match(host, /case 'import-local-skill-zip'/);
   assert.match(host, /case 'trash-local-skill'/);
   assert.match(host, /case 'restore-trash-entry'/);
   assert.match(host, /case 'purge-trash-entry'/);

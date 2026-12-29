@@ -96,8 +96,10 @@ export function parseFrontmatter(text) {
 }
 
 function normalizeInvocation(data) {
-  const userInvocable = data?.['user-invocable'] !== false && data?.userInvocable !== false;
-  const modelInvocable = data?.['disable-model-invocation'] !== true && data?.disableModelInvocation !== true;
+  const isFalse = (value) => value === false || value === 'false';
+  const isTrue = (value) => value === true || value === 'true';
+  const userInvocable = !isFalse(data?.['user-invocable']) && !isFalse(data?.userInvocable);
+  const modelInvocable = !isTrue(data?.['disable-model-invocation']) && !isTrue(data?.disableModelInvocation);
   return { userInvocable, modelInvocable };
 }
 
@@ -310,7 +312,7 @@ export function localSkillRoots({ home, agentsHome, projectRoot, workspace }) {
   return { workspace: resolvedWorkspace, projectRoot: project, roots };
 }
 
-function sameEffectivePath(localSkillPath, effectivePath) {
+export function sameEffectivePath(localSkillPath, effectivePath) {
   if (!effectivePath) return false;
   const a = path.resolve(localSkillPath);
   const b = path.resolve(effectivePath);

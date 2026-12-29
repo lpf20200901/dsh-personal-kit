@@ -18,7 +18,7 @@
 
 ### 做
 
-- 「设置 → 个人技能」：独立的本机技能管理器，读取本机文件与 DSH 的技能状态，但**不依赖个人库配置**。三个标签：全局技能（全局根与其他本机只读根）、项目技能（当前项目 `.dsh/skills` 与 `.agents/skills`）、回收站（本机回收站）；当前项目上下文选择器只在「项目技能」标签下显示。显示生效状态、来源、覆盖关系、无效原因与只读原因；列表顶部有本机技能、DSH 生效中、被覆盖/未识别、诊断异常统计；支持状态筛选、按来源根分组折叠与按名称/描述/路径搜索。可管理根里的单个技能可移入回收站，并可恢复或彻底删除。
+- 「设置 → 个人技能」：独立的本机技能管理器，管理本机文件与 DSH 的技能状态，但**不依赖个人库配置**。三个标签：全局技能（全局根与其他本机只读根）、项目技能（当前项目 `.dsh/skills` 与 `.agents/skills`）、回收站（本机回收站）；当前项目上下文选择器只在「项目技能」标签下显示。显示生效状态、来源、覆盖关系、无效原因与只读原因；列表顶部统计本机技能、DSH 已加载、已停用、诊断异常，并逐个 Agent 预设核对哪些本机技能至少被一个预设加载（未加载数写在核对行）；支持状态筛选（含已停用）、按来源根分组折叠与按名称/描述/路径搜索。可管理根里的单个技能可移入回收站，并可恢复或彻底删除；可查看技能详情（完整 SKILL.md、路径、大小、修改时间、加载它的预设），可一键启用/停用（两个调用开关一起改），也可在详情里分别切换「模型自动调用」「/ 命令可用」。可新建技能，或从本地文件夹 / ZIP 导入到全局/当前项目；同名不覆盖，ZIP 最大 32 MB、解压后不超过 64 MB。
 - 技能双向（在个人库侧栏）：本机 → 个人库（全局 / 项目范围），个人库 → 本机（全局 / 当前项目）。覆盖前备份。
 - 个人库侧栏：浏览库内技能与插件快照；浏览本机技能与已装 DSH bundle 插件；保存与安装技能/插件。
 - 私有仓库创建、克隆、连接已有目录、绑定远端、手动刷新（fast-forward）。
@@ -101,11 +101,17 @@
    - 移入：只允许可管理根（项目 `.dsh/skills` 与用户 `.dsh/skills`）里的单个技能；目录或单文件整体移到本机回收站，不做远端写入。只读根与无法确认来源的条目没有这个按钮。
    - 恢复：放回记录的原位置；原位置已有同名文件/技能时明确拒绝，不覆盖。
    - 彻底删除：只删除本机回收站里选中的这一条，不影响原位置、个人库或远端。
+9. **本机技能详情、启停与新建/导入**（设置 → 个人技能）：
+   - 详情只读 `SKILL.md`；超过 1 MB 时拒绝预览。逐个 Agent 预设使用 `agentPresets.list()` → `acquireScope(id)` → `skills.snapshot({ cwd, scope })` 核对，用完释放租约；拿不到预设服务时明确标注未能核对，不伪装成已核对。
+   - 启停只改官方调用开关：`disable-model-invocation`（模型自动调用）与 `user-invocable`（`/` 命令）。行内开关同时切换两者；详情里可分别切换。只动目标键，保留 BOM 与 CRLF；写前 `backupFile()`，写后重新扫描校验，无效则回滚。
+   - 新建：技能名按 DSH 规则校验；写 `name`、`description`、可选 `whenToUse` 与正文，目标已存在则拒绝（不覆盖）。
+   - 导入：文件夹或 ZIP 只能进可管理根；ZIP 自己解析中央目录（store/deflate），拒绝 ZIP64、加密条目、绝对路径、`..`、符号链接、超过 2000 个条目、解压后超过 64 MB，只接受根目录或单个文件夹里的 `SKILL.md`；先解到系统临时目录再原子复制进目标，重名拒绝。
+   - 设置页仍然只做本机技能管理：不调用个人库 RPC，不在个人库里拉取、保存或安装。
 
 ## 6. 结构
 
 ```
-src/core/       无 DSH 依赖：路径、frontmatter、技能、文件、Git、个人库、配置、本机技能回收站
+src/core/       无 DSH 依赖：路径、frontmatter、技能、文件、Git、个人库、配置、本机技能回收站、新建/导入、调用开关
 src/host/       DSH 插件入口 + 服务层
 client/client.js 手写、零构建的 Web 客户端（window.__ModuleLoader__.load）
 bin/             CLI
@@ -113,9 +119,9 @@ test/            零依赖测试（core / integration 两组）
 ```
 
 - **宿主入口**：`src/host/index.mjs`。通过 `ctx.inject(['connection'], ...)` 等连接服务就绪后，用 `connection.fetch.register({ path: '/api/dsh-personal-kit/rpc', methods: ['POST'], requestBody: 'buffered', ... })` 注册一个需要 DSH 会话鉴权的同源路由。没有自写的 loopback/header 鉴权，也不使用 `webServer.register`。
-- **RPC**：只接受 `{ type, payload }`，类型：`state`、`create-library`、`clone-library`、`use-existing`、`attach-remote`、`sync-library`、`save-skill`、`install-skill`、`save-plugin`、`install-plugin`、`local-skills`、`trash-local-skill`、`restore-trash-entry`、`purge-trash-entry`。成功返回 `{ ok: true, result }`，失败返回 `{ ok: false, error: { message, code? } }`。
+- **RPC**：只接受 `{ type, payload }`，类型：`state`、`create-library`、`clone-library`、`use-existing`、`attach-remote`、`sync-library`、`save-skill`、`install-skill`、`save-plugin`、`install-plugin`、`local-skills`、`local-skill-detail`、`set-skill-invocation`、`create-local-skill`、`import-local-skill`、`trash-local-skill`、`restore-trash-entry`、`purge-trash-entry`。成功返回 `{ ok: true, result }`，失败返回 `{ ok: false, error: { message, code? } }`。
 - **服务层**：`createPersonalKitService({ home, git, ... })` 可注入临时目录与假服务测试，不依赖正在运行的 DSH。
-- **客户端**：由宿主 `package.json` 的 `dsh.client` 声明；纯 Web，手写插件工厂，不引入 React 构建。注册 `settings.section`（设置 → 个人技能）与 `sidebar.panellist` + keyed `main`（侧栏 → 个人库）两个入口。设置页使用独立的 `PersonalSkillsSection`，只调用 `local-skills` / 回收站 4 个 RPC；没有个人库/本机资产标签、安装目标切换或存入库入口。技能列表按来源根分组折叠，组内显示生效徽标；顶部是四个统计格，下方是状态筛选与搜索。侧栏才负责个人库、存入库、插件快照和远端。视图在 JS 里全是 React `createElement`，无 `dangerouslySetInnerHTML`。
+- **客户端**：由宿主 `package.json` 的 `dsh.client` 声明；纯 Web，手写插件工厂，不引入 React 构建。注册 `settings.section`（设置 → 个人技能）与 `sidebar.panellist` + keyed `main`（侧栏 → 个人库）两个入口。设置页使用独立的 `PersonalSkillsSection`，只调用本机技能 RPC（状态、详情、启停、新建/导入、回收站），不调用个人库 RPC；没有个人库/本机资产标签、安装目标切换或存入库入口。技能列表按来源根分组折叠，组内显示生效/停用/预设加载徽标；顶部是四个统计格（本机技能、DSH 已加载、已停用、诊断异常），下方是状态筛选与搜索；详情与新建/导入都是同一页内的宽弹层。侧栏才负责个人库、存入库、插件快照和远端。视图在 JS 里全是 React `createElement`，无 `dangerouslySetInnerHTML`。
 - **错误策略**：所有写操作失败时不留下半写目标；能回滚的做备份/清理；返回错误让 UI 显示，而不是静默改用未请求的目录或默认值。
 
 ## 7. 安全与隐私
