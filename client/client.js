@@ -1109,7 +1109,7 @@ window.__ModuleLoader__.load({
         }
 
         const scopedPlugins = [];
-        if (scope === 'global') {
+        {
           const usedLocalPluginIds = new Set();
           const localPluginByName = new Map((data?.localPlugins || []).map((item) => [item.name, item]));
           for (const asset of data?.libraryPlugins || []) {
@@ -1385,7 +1385,7 @@ window.__ModuleLoader__.load({
       }
 
       const scopeCounts = targetScope === 'global'
-        ? { label: '全局', note: '跨项目可用的技能，加上当前 profile 已安装的插件快照。' }
+        ? { label: '全局', note: '跨项目可用的技能，查看个人库的全局技能与本机全局根。' }
         : { label: '当前项目', note: '只影响当前项目的 .dsh/skills；项目上下文跟这里走。' };
 
       return h('div', { className: 'dpk-root' },
@@ -1470,21 +1470,6 @@ window.__ModuleLoader__.load({
                     : null,
                 ),
 
-                h('div', { className: 'dpk-tabs', role: 'tablist', 'aria-label': '资产作用域' },
-                  h('button', {
-                    type: 'button', role: 'tab', 'aria-selected': targetScope === 'global',
-                    className: `dpk-tab ${targetScope === 'global' ? 'dpk-tab-active' : ''}`,
-                    onClick: () => chooseScope('global'),
-                  }, '全局'),
-                  h('button', {
-                    type: 'button', role: 'tab', 'aria-selected': targetScope === 'project',
-                    className: `dpk-tab ${targetScope === 'project' ? 'dpk-tab-active' : ''}`,
-                    onClick: () => chooseScope('project'),
-                  }, '当前项目'),
-                ),
-                h('div', { className: 'dpk-note dpk-scope-note' }, scopeCounts.note),
-                targetScope === 'project' ? workspacePicker : null,
-
                 h('div', { className: 'dpk-toolbar' },
                   h('input', {
                     className: 'dpk-input dpk-search',
@@ -1503,7 +1488,7 @@ window.__ModuleLoader__.load({
                     h('option', { value: 'available' }, `可安装（${catalog.counts.available}）`),
                     h('option', { value: 'local' }, `可入库（${catalog.counts.local}）`),
                     h('option', { value: 'different' }, `有差异 / 可更新（${catalog.counts.different}）`),
-                    h('option', { value: 'synced' }, `已同步（${catalog.counts.synced}）`),
+                    h('option', { value: 'synced' }, `已同步 / 已安装（${catalog.counts.synced}）`),
                     h('option', { value: 'invalid' }, `无效（${catalog.counts.invalid}）`),
                   ),
                 ),
@@ -1511,8 +1496,22 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'dpk-stack' },
                   h('div', { className: 'dpk-section-head' },
                     h('h3', { className: 'dpk-subheading' }, '技能'),
-                    h('span', { className: 'dpk-muted dpk-small' }, `${scopeCounts.label} · 个人库与本机合并显示，同一条目只出现一次`),
+                    h('div', { className: 'dpk-scope-switch', role: 'tablist', 'aria-label': '技能作用域' },
+                      h('button', {
+                        type: 'button', role: 'tab', 'aria-selected': targetScope === 'global',
+                        className: `dpk-tab ${targetScope === 'global' ? 'dpk-tab-active' : ''}`,
+                        onClick: () => chooseScope('global'),
+                      }, '全局'),
+                      h('button', {
+                        type: 'button', role: 'tab', 'aria-selected': targetScope === 'project',
+                        className: `dpk-tab ${targetScope === 'project' ? 'dpk-tab-active' : ''}`,
+                        onClick: () => chooseScope('project'),
+                      }, '当前项目'),
+                    ),
                   ),
+                  h('div', { className: 'dpk-note dpk-scope-note' },
+                    `${scopeCounts.label} · ${scopeCounts.note}`),
+                  targetScope === 'project' ? workspacePicker : null,
                   catalog.skills.length === 0
                     ? h('div', { className: 'dpk-empty' },
                         query || assetFilter !== 'all'
@@ -1520,19 +1519,14 @@ window.__ModuleLoader__.load({
                           : (connected ? '还没有可查看的技能。' : '先连接个人库。'))
                     : catalog.skills.map(renderSkill),
 
-                  targetScope === 'global'
-                    ? h('div', { className: 'dpk-section-head dpk-section-gap' },
-                        h('h3', { className: 'dpk-subheading' }, '插件'),
-                        h('span', { className: 'dpk-muted dpk-small' }, 'profile 级；安装走 DSH 官方插件管理器，快照不含 node_modules'),
-                      )
-                    : null,
-                  targetScope === 'global'
-                    ? (catalog.plugins.length === 0
-                        ? h('div', { className: 'dpk-empty' },
-                            query || assetFilter !== 'all' ? '没有匹配当前筛选的插件。' : '还没有可查看的插件快照。')
-                        : catalog.plugins.map(renderPlugin))
-                    : h('div', { className: 'dpk-note dpk-scope-note' },
-                        '插件是 profile 级资产，切到「全局」查看和安装。'),
+                  h('div', { className: 'dpk-section-head dpk-section-gap' },
+                    h('h3', { className: 'dpk-subheading' }, '插件'),
+                    h('span', { className: 'dpk-muted dpk-small' }, 'profile 级，不分全局/项目；安装走 DSH 官方插件管理器，快照不含 node_modules'),
+                  ),
+                  catalog.plugins.length === 0
+                    ? h('div', { className: 'dpk-empty' },
+                        query || assetFilter !== 'all' ? '没有匹配当前筛选的插件。' : '还没有可查看的插件快照。')
+                    : catalog.plugins.map(renderPlugin),
                 ),
               )
             : null,
@@ -1780,7 +1774,11 @@ window.__ModuleLoader__.load({
       }
 
       const stats = useMemo(() => {
-        const all = data?.localSkills || [];
+        const all = (data?.localSkills || []).filter((item) => {
+          if (tab === 'global') return item.scope === 'global' || item.scope === 'other';
+          if (tab === 'project') return item.scope === 'project';
+          return false;
+        });
         const effectiveAvailable = data?.effectiveAvailable !== false;
         const presetChecked = Number(data?.loadCheck?.checked) > 0;
         const loaded = presetChecked
@@ -1800,7 +1798,7 @@ window.__ModuleLoader__.load({
           unloaded,
           invalid: all.filter((item) => item.valid === false).length,
         };
-      }, [data]);
+      }, [data, tab]);
 
       const groups = useMemo(() => {
         const keyword = query.trim().toLowerCase();
@@ -2088,31 +2086,33 @@ window.__ModuleLoader__.load({
           ),
           tab === 'project' ? workspacePicker : null,
 
-          h('div', { className: 'dpk-stats', 'aria-label': '本机技能概览' },
-            h('div', { className: 'dpk-stat' },
-              h('div', { className: 'dpk-stat-value' }, stats.total),
-              h('div', { className: 'dpk-stat-label' }, '本机技能'),
-            ),
-            h('div', { className: 'dpk-stat' },
-              h('div', { className: 'dpk-stat-value' }, stats.effective),
-              h('div', { className: 'dpk-stat-label' }, stats.effectiveLabel),
-            ),
-            h('div', { className: 'dpk-stat' },
-              h('div', { className: 'dpk-stat-value' }, stats.disabled),
-              h('div', { className: 'dpk-stat-label' }, '已停用'),
-            ),
-            h('div', { className: `dpk-stat${stats.invalid ? ' dpk-stat-warn' : ''}` },
-              h('div', { className: 'dpk-stat-value' }, stats.invalid),
-              h('div', { className: 'dpk-stat-label' }, '诊断异常'),
-            ),
-          ),
-          (data.loadCheck?.checked || data.loadCheck?.errors?.length)
+          tab !== 'trash'
+            ? h('div', { className: 'dpk-stats', 'aria-label': '当前标签的本机技能概览' },
+                h('div', { className: 'dpk-stat' },
+                  h('div', { className: 'dpk-stat-value' }, stats.total),
+                  h('div', { className: 'dpk-stat-label' }, '本机技能'),
+                ),
+                h('div', { className: 'dpk-stat' },
+                  h('div', { className: 'dpk-stat-value' }, stats.effective),
+                  h('div', { className: 'dpk-stat-label' }, stats.effectiveLabel),
+                ),
+                h('div', { className: 'dpk-stat' },
+                  h('div', { className: 'dpk-stat-value' }, stats.disabled),
+                  h('div', { className: 'dpk-stat-label' }, '已停用'),
+                ),
+                h('div', { className: `dpk-stat${stats.invalid ? ' dpk-stat-warn' : ''}` },
+                  h('div', { className: 'dpk-stat-value' }, stats.invalid),
+                  h('div', { className: 'dpk-stat-label' }, '诊断异常'),
+                ),
+              )
+            : null,
+          tab !== 'trash' && (data.loadCheck?.checked || data.loadCheck?.errors?.length)
             ? h('div', {
                 className: `dpk-note dpk-loadcheck${data.loadCheck.checked ? '' : ' dpk-note-warn'}`,
                 title: (data.loadCheck.errors || []).join('\n'),
               },
                 data.loadCheck.checked
-                  ? `已按 ${data.loadCheck.checked}/${data.loadCheck.total} 个 Agent 预设核对：${data.loadCheck.matched} 个技能至少被一个预设加载`
+                  ? `已按 ${data.loadCheck.checked}/${data.loadCheck.total} 个 Agent 预设核对：${stats.effective} 个技能至少被一个预设加载`
                     + (stats.unloaded ? `，${stats.unloaded} 个未被任何预设加载` : '')
                     + (data.loadCheck.errors?.length ? `；${data.loadCheck.errors.length} 个预设读取失败` : '')
                   : `未能逐个预设核对加载状态：${data.loadCheck.errors?.[0] || '未知原因'}`)
@@ -2248,6 +2248,9 @@ window.__ModuleLoader__.load({
       .dpk-grow { flex:1; min-width:200px; }
       .dpk-help-inline { flex-basis:100%; font-size:11px; color:var(--dsw-alias-label-secondary); }
       .dpk-tabs { display:flex; gap:2px; padding:3px; border:1px solid var(--dsw-alias-border-l1); border-radius:10px; margin-top:12px; background:var(--dsw-alias-bg-layer-1); }
+      .dpk-scope-switch { display:flex; gap:2px; padding:2px; margin-left:auto; align-self:center; flex:0 0 auto; border:1px solid var(--dsw-alias-border-l1); border-radius:8px; background:var(--dsw-alias-bg-layer-1); }
+      .dpk-scope-switch .dpk-tab { flex:0 0 auto; padding:4px 10px; font-size:11px; }
+      .dpk-scope-note { margin:2px 0 0; }
       .dpk-tab { flex:1; min-width:0; display:inline-flex; align-items:center; justify-content:center; gap:4px; background:transparent; border:0; color:var(--dsw-alias-label-secondary); padding:6px 8px; font:inherit; font-size:12px; cursor:pointer; border-radius:7px; white-space:nowrap; }
       .dpk-tab:hover { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-label-primary); }
       .dpk-tab-active { color:var(--dsw-alias-label-primary); background:var(--dsw-alias-bg-base); box-shadow:0 0 0 1px var(--dsw-alias-border-l2); font-weight:600; }
