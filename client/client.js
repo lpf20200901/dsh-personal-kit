@@ -769,6 +769,7 @@ window.__ModuleLoader__.load({
       const [error, setError] = useState('');
       const [notice, setNotice] = useState(null);
       const [targetScope, setTargetScope] = useState('global');
+      const [assetKind, setAssetKind] = useState('skills');
       const [assetFilter, setAssetFilter] = useState('all');
       const [query, setQuery] = useState('');
       const [modal, setModal] = useState(null);
@@ -825,6 +826,12 @@ window.__ModuleLoader__.load({
 
       function chooseScope(scope) {
         setTargetScope(scope);
+        setAssetFilter('all');
+        setNotice(null);
+      }
+
+      function chooseAssetKind(kind) {
+        setAssetKind(kind);
         setAssetFilter('all');
         setNotice(null);
       }
@@ -1161,9 +1168,9 @@ window.__ModuleLoader__.load({
           }
         }
 
-        const all = [...scopedSkills, ...scopedPlugins];
-        const counts = { all: all.length, synced: 0, available: 0, local: 0, different: 0, invalid: 0 };
-        for (const entry of all) counts[entry.bucket] += 1;
+        const activeEntries = assetKind === 'plugins' ? scopedPlugins : scopedSkills;
+        const counts = { all: activeEntries.length, synced: 0, available: 0, local: 0, different: 0, invalid: 0 };
+        for (const entry of activeEntries) counts[entry.bucket] += 1;
         const visible = (entry) => {
           if (keyword && !entry.text.includes(keyword)) return false;
           if (assetFilter !== 'all' && entry.bucket !== assetFilter) return false;
@@ -1182,7 +1189,7 @@ window.__ModuleLoader__.load({
           plugins: scopedPlugins.filter(visible).sort(byName),
           counts,
         };
-      }, [data, query, targetScope, assetFilter]);
+      }, [data, query, targetScope, assetKind, assetFilter]);
 
       if (loading && !data) {
         return h('div', { className: 'dpk-root' },
@@ -1470,6 +1477,19 @@ window.__ModuleLoader__.load({
                     : null,
                 ),
 
+                h('div', { className: 'dpk-tabs dpk-main-tabs', role: 'tablist', 'aria-label': '个人库资产类型' },
+                  h('button', {
+                    type: 'button', role: 'tab', 'aria-selected': assetKind === 'skills',
+                    className: `dpk-tab ${assetKind === 'skills' ? 'dpk-tab-active' : ''}`,
+                    onClick: () => chooseAssetKind('skills'),
+                  }, '技能'),
+                  h('button', {
+                    type: 'button', role: 'tab', 'aria-selected': assetKind === 'plugins',
+                    className: `dpk-tab ${assetKind === 'plugins' ? 'dpk-tab-active' : ''}`,
+                    onClick: () => chooseAssetKind('plugins'),
+                  }, '插件'),
+                ),
+
                 h('div', { className: 'dpk-toolbar' },
                   h('input', {
                     className: 'dpk-input dpk-search',
@@ -1493,40 +1513,39 @@ window.__ModuleLoader__.load({
                   ),
                 ),
 
-                h('div', { className: 'dpk-stack' },
-                  h('div', { className: 'dpk-section-head' },
-                    h('h3', { className: 'dpk-subheading' }, '技能'),
-                    h('div', { className: 'dpk-scope-switch', role: 'tablist', 'aria-label': '技能作用域' },
-                      h('button', {
-                        type: 'button', role: 'tab', 'aria-selected': targetScope === 'global',
-                        className: `dpk-tab ${targetScope === 'global' ? 'dpk-tab-active' : ''}`,
-                        onClick: () => chooseScope('global'),
-                      }, '全局'),
-                      h('button', {
-                        type: 'button', role: 'tab', 'aria-selected': targetScope === 'project',
-                        className: `dpk-tab ${targetScope === 'project' ? 'dpk-tab-active' : ''}`,
-                        onClick: () => chooseScope('project'),
-                      }, '当前项目'),
-                    ),
-                  ),
-                  h('div', { className: 'dpk-note dpk-scope-note' },
-                    `${scopeCounts.label} · ${scopeCounts.note}`),
-                  targetScope === 'project' ? workspacePicker : null,
-                  catalog.skills.length === 0
-                    ? h('div', { className: 'dpk-empty' },
-                        query || assetFilter !== 'all'
-                          ? '没有匹配当前筛选的技能。'
-                          : (connected ? '还没有可查看的技能。' : '先连接个人库。'))
-                    : catalog.skills.map(renderSkill),
+                assetKind === 'skills'
+                  ? h('div', { className: 'dpk-note dpk-scope-row' },
+                      h('span', { className: 'dpk-scope-note' }, `${scopeCounts.label} · ${scopeCounts.note}`),
+                      h('div', { className: 'dpk-scope-switch', role: 'tablist', 'aria-label': '技能作用域' },
+                        h('button', {
+                          type: 'button', role: 'tab', 'aria-selected': targetScope === 'global',
+                          className: `dpk-tab ${targetScope === 'global' ? 'dpk-tab-active' : ''}`,
+                          onClick: () => chooseScope('global'),
+                        }, '全局'),
+                        h('button', {
+                          type: 'button', role: 'tab', 'aria-selected': targetScope === 'project',
+                          className: `dpk-tab ${targetScope === 'project' ? 'dpk-tab-active' : ''}`,
+                          onClick: () => chooseScope('project'),
+                        }, '当前项目'),
+                      ),
+                    )
+                  : h('div', { className: 'dpk-note dpk-plugin-note' },
+                      'profile 级资产，不分全局 / 当前项目；安装走 DSH 官方插件管理器，快照不含 node_modules'),
 
-                  h('div', { className: 'dpk-section-head dpk-section-gap' },
-                    h('h3', { className: 'dpk-subheading' }, '插件'),
-                    h('span', { className: 'dpk-muted dpk-small' }, 'profile 级，不分全局/项目；安装走 DSH 官方插件管理器，快照不含 node_modules'),
-                  ),
-                  catalog.plugins.length === 0
-                    ? h('div', { className: 'dpk-empty' },
-                        query || assetFilter !== 'all' ? '没有匹配当前筛选的插件。' : '还没有可查看的插件快照。')
-                    : catalog.plugins.map(renderPlugin),
+                assetKind === 'skills' && targetScope === 'project' ? workspacePicker : null,
+
+                h('div', { className: 'dpk-stack' },
+                  assetKind === 'skills'
+                    ? (catalog.skills.length === 0
+                        ? h('div', { className: 'dpk-empty' },
+                            query || assetFilter !== 'all'
+                              ? '没有匹配当前筛选的技能。'
+                              : (connected ? '还没有可查看的技能。' : '先连接个人库。'))
+                        : catalog.skills.map(renderSkill))
+                    : (catalog.plugins.length === 0
+                        ? h('div', { className: 'dpk-empty' },
+                            query || assetFilter !== 'all' ? '没有匹配当前筛选的插件。' : '还没有可查看的插件快照。')
+                        : catalog.plugins.map(renderPlugin)),
                 ),
               )
             : null,
@@ -2190,7 +2209,7 @@ window.__ModuleLoader__.load({
     }
 
     const CSS = `
-      .dpk-root { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-layer-1)); display:flex; flex-direction:column; min-height:0; height:100%; font-size:13px; line-height:1.55; }
+      .dpk-root { color: var(--dsw-alias-label-primary); background-color: var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-layer-1)); background-image: linear-gradient(var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-layer-1)), var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-layer-1))); display:flex; flex-direction:column; min-height:0; height:100%; font-size:13px; line-height:1.55; }
       .dpk-top { padding:14px 14px 8px; display:flex; gap:10px; align-items:flex-start; justify-content:space-between; }
       .dpk-top > .dpk-intro { flex:1 1 auto; min-width:0; }
       .dpk-top > .dpk-top-actions { flex:0 0 auto; flex-wrap:nowrap; }
@@ -2251,6 +2270,9 @@ window.__ModuleLoader__.load({
       .dpk-scope-switch { display:flex; gap:2px; padding:2px; margin-left:auto; align-self:center; flex:0 0 auto; border:1px solid var(--dsw-alias-border-l1); border-radius:8px; background:var(--dsw-alias-bg-layer-1); }
       .dpk-scope-switch .dpk-tab { flex:0 0 auto; padding:4px 10px; font-size:11px; }
       .dpk-scope-note { margin:2px 0 0; }
+      .dpk-scope-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:10px 1px 0; }
+      .dpk-scope-row .dpk-scope-note { margin:0; flex:1; min-width:150px; }
+      .dpk-plugin-note { margin:10px 1px 0; }
       .dpk-tab { flex:1; min-width:0; display:inline-flex; align-items:center; justify-content:center; gap:4px; background:transparent; border:0; color:var(--dsw-alias-label-secondary); padding:6px 8px; font:inherit; font-size:12px; cursor:pointer; border-radius:7px; white-space:nowrap; }
       .dpk-tab:hover { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-label-primary); }
       .dpk-tab-active { color:var(--dsw-alias-label-primary); background:var(--dsw-alias-bg-base); box-shadow:0 0 0 1px var(--dsw-alias-border-l2); font-weight:600; }

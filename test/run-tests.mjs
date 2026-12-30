@@ -1194,6 +1194,10 @@ test('client and manifest: expected slot/route declarations, no prebuilt depende
   assert.match(client, /SKILL\.md/);
   assert.match(settingsClient, /data\.loadCheck/);
   assert.match(settingsClient, /loadedPresets/);
+  assert.equal(client.includes('dpk-main-tabs'), true, 'library should have a Skills / Plugins tab bar');
+  assert.equal(client.includes("assetKind === 'plugins' ? scopedPlugins : scopedSkills"), true);
+  assert.equal(client.includes("if (tab === 'global') return item.scope === 'global' || item.scope === 'other';"), true);
+  assert.equal(client.includes("tab !== 'trash'"), true, 'personal skills stats should follow the active tab');
   const settingsReturnStart = settingsClient.lastIndexOf("return h('div', { className: 'dpk-root' }");
   const settingsScrollStart = settingsClient.indexOf("h('div', { className: 'dpk-scroll' }", settingsReturnStart);
   assert.notEqual(settingsReturnStart, -1);
