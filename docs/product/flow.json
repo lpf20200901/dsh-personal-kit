@@ -1,0 +1,54 @@
+{
+  "schema": "product-flow/v0",
+  "project": "dsh-personal-kit",
+  "current": "v1.0.0",
+  "stage": "release",
+  "stages": [
+    "propose",
+    "design",
+    "build",
+    "verify",
+    "release",
+    "retro"
+  ],
+  "gates": {
+    "propose": {
+      "passed": true,
+      "missing": []
+    },
+    "design": {
+      "passed": true,
+      "missing": []
+    },
+    "build": {
+      "passed": true,
+      "missing": []
+    },
+    "verify": {
+      "passed": true,
+      "missing": []
+    },
+    "release": {
+      "passed": true,
+      "missing": [],
+      "note": "GitHub / Gitee / npm 已发布；市场条目 PR #28169 待合并（仓库年龄闸门预计 2026-12-31 14:19 +08 自动复核）"
+    },
+    "retro": {
+      "passed": true,
+      "missing": []
+    }
+  },
+  "history": [
+    {
+      "version": "v1.0.0",
+      "stage": "release",
+      "note": "首次公开发布：GitHub / Gitee Release + npm 1.0.0；完整 21/21、核心 14/14；用户 2026-12-30 确认可用。市场条目 PR #28169 待合并。"
+    },
+    {
+      "version": "v1.0.0",
+      "stage": "retro",
+      "note": "05-复盘已写：结论维持（只修 bug，先拿外部输入）；本版无外部输入。docs/product 整套立项→复盘文档 2026-12-30 发布后追溯补齐。"
+    }
+  ],
+  "updatedAt": "2026-12-30"
+}
