@@ -1235,6 +1235,16 @@ test('client and manifest: expected slot/route declarations, no prebuilt depende
   assert.match(client, /新建 \/ 导入…/);
   assert.match(client, /模型自动调用/);
   assert.match(client, /SKILL\.md/);
+  assert.match(client, /function BatchInstallModal\(/);
+  assert.match(client, /function openBatchInstall\(/);
+  assert.match(client, /function confirmBatchInstall\(/);
+  assert.match(client, /function askSyncAll\(/);
+  assert.match(client, /function runBatchOperation\(/);
+  assert.match(client, /一键安装（\$\{bulkInstallCount\}）/);
+  assert.match(client, /一键同步（\$\{bulkSyncCount\}）/);
+  assert.match(client, /entry\.valid && entry\.asset && entry\.state === 'library-only'/);
+  assert.match(client, /entry\.valid && \(entry\.state === 'library-only' \|\| entry\.state === 'local-only'\)/);
+  assert.match(client, /不会自动覆盖/);
   assert.match(settingsClient, /data\.loadCheck/);
   assert.match(settingsClient, /loadedPresets/);
   assert.equal(client.includes('dpk-main-tabs'), true, 'library should have a Skills / Plugins tab bar');

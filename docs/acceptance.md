@@ -272,3 +272,13 @@
 - 实机验证（DSH 0.4.0-rc.1，重新安装本地 bundle 并刷新后）：设置 → 个人技能显示 *16 本机技能 / 9 DSH 已加载 / 0 已停用 / 0 诊断异常*；`coding-standards` 显示「来源：全局 ~/.dsh/skills」，并可见 `来自插件：@tt-a1i/archify-dsh`、`来自插件：dsh-memory-delta`。
 - 实机验证：个人库「技能」标签 8 张卡；点 `coding-standards` 的只读详情显示「本机与个人库内容一致」和两边正文，不再出现「文本过长或只有一侧存在」的错误提示；切到「插件」标签 17 张橙色卡，点 `@linxin666/dsh-web-all` 显示双版本、内容一致与 74 个快照文件。
 - 自动化：`node --check client/client.js` 通过；完整 **21 passed / 0 failed**，`--core` **14 passed / 0 failed**。
+
+## 2026-12-30 个人库批量安装与一键同步
+
+- 个人库工具栏增加「一键安装（N）」与「一键同步（N）」，与搜索、状态筛选同一行摆放。安装只列当前类别/作用域下 valid 的 `library-only` 条目，可勾选子集后顺序执行；没有候选或没有勾选时确认按钮禁用。同步先显示计划：安装可安装项、把仅本机项存入个人库，跳过有差异 / 可升级 / 库版本较旧 / 无效项；按顺序执行，单项失败不滚回已完成项。
+- 说明已同步写入 `README.md`、`README.en.md` 与 `docs/design.md`；`test/run-tests.mjs` 的客户端/清单静态断言覆盖两个批量按钮、批量弹层、`batch-install` / `batch-save-skill` / `batch-save-plugin` RPC 与无预构建依赖。
+- 自动化：`node --check client/client.js` 通过；完整 **21 passed / 0 failed**，`--core` **14 passed / 0 failed**（批量断言加在既有测试里，未增加测试条数）。
+- 实机（DSH 0.4.0-rc.1，临时 Library 副本，真实个人库未写入）：备份真实 config，把 repoDir 指到由真实库复制并移除 origin 的 `.tmp/bulk-ui/library`（补两条库内缺失技能 `bulk-demo-one` / `bulk-demo-two`，提交 `9fc1cc7`）；全局技能栏显示「一键安装（2）」，弹层默认全选两项，取消一项时按钮变「安装所选（1）」，确认后提示「一键安装完成：成功 2 个。」，刷新后两张卡显示已同步、可安装数为 0，DSH 技能目录出现两项。
+- 在同一临时库另造全局技能 `bulk-local-one`：刷新后出现「一键同步（1）」，确认层显示「保存进个人库：1 个（bulk-local-one）」及顺序/不回滚说明；确认后提示「一键同步完成：安装 0 个，保存 1 个。」，刷新后该技能显示已同步，临时库新增 `59c88a9 chore: 保存技能 bulk-local-one`。
+- 清理：config 恢复为真实个人库（`repoDir=D:\DSH\personal-kit`，远端 `git@github.com:lpf20200901/personal-kit.git`，分支 `main`），删除临时技能与 `.tmp/bulk-ui`；真实库 `git status` 干净，刷新后回到真实库并显示 8 项已同步、可安装 0、可入库 0。
+- 本轮 UI 只验证了技能的批量安装/同步；插件批量走同一套批量状态机，但未在真实库上执行插件批量的 UI 端到端（避免改真实已装插件）。

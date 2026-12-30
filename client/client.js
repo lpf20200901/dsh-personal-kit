@@ -462,6 +462,68 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function BatchInstallModal({ batch, busy, onClose, onToggle, onToggleAll, onConfirm }) {
+      if (!batch) return null;
+      const selected = new Set(batch.selected || []);
+      const allSelected = batch.candidates.length > 0 && selected.size === batch.candidates.length;
+      return h('div', {
+        className: 'dpk-backdrop',
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-label': batch.title,
+        onMouseDown: (event) => { if (event.target === event.currentTarget && !busy) onClose(); },
+      },
+        h('div', { className: 'dpk-modal dpk-modal-wide dpk-batch-modal' },
+          h('div', { className: 'dpk-modal-head' },
+            h('h3', { className: 'dpk-subheading' }, batch.title),
+            h('button', {
+              type: 'button',
+              className: 'dpk-icon-btn',
+              'aria-label': '关闭',
+              disabled: busy,
+              onClick: onClose,
+            }, '×'),
+          ),
+          h('div', { className: 'dpk-modal-body' },
+            h('div', { className: 'dpk-modal-line' }, batch.note),
+            h('label', { className: 'dpk-batch-checkall' },
+              h('input', {
+                type: 'checkbox',
+                checked: allSelected,
+                disabled: busy,
+                onChange: onToggleAll,
+              }),
+              h('span', null, `全选（${batch.candidates.length}）`),
+            ),
+            h('div', { className: 'dpk-batch-list' },
+              batch.candidates.map((entry) => h('label', { key: entry.key, className: 'dpk-batch-row' },
+                h('input', {
+                  type: 'checkbox',
+                  checked: selected.has(entry.key),
+                  disabled: busy,
+                  onChange: () => onToggle(entry.key),
+                  'aria-label': `选择 ${entry.name}`,
+                }),
+                h('span', { className: 'dpk-batch-copy' },
+                  h('span', { className: 'dpk-batch-name' }, `${entry.name}${entry.version ? ` @${entry.version}` : ''}`),
+                  entry.description ? h('span', { className: 'dpk-batch-desc' }, entry.description) : null,
+                ),
+              )),
+            ),
+          ),
+          h('div', { className: 'dpk-modal-actions' },
+            h('button', { type: 'button', className: 'dpk-btn dpk-btn-ghost', disabled: busy, onClick: onClose }, '取消'),
+            h('button', {
+              type: 'button',
+              className: 'dpk-btn dpk-btn-primary',
+              disabled: busy || selected.size === 0,
+              onClick: onConfirm,
+            }, busy ? '处理中…' : `安装所选（${selected.size}）`),
+          ),
+        ),
+      );
+    }
+
     function fileSizeText(bytes) {
       const n = Number(bytes || 0);
       if (!Number.isFinite(n) || n < 0) return '';
@@ -1067,6 +1129,7 @@ window.__ModuleLoader__.load({
       const [remoteInput, setRemoteInput] = useState('');
       const [reloadToken, setReloadToken] = useState(0);
       const [libraryDetail, setLibraryDetail] = useState(null);
+      const [batch, setBatch] = useState(null);
 
       useEffect(() => {
         if (workspace) return;
@@ -1110,6 +1173,7 @@ window.__ModuleLoader__.load({
         storeValue(WORKSPACE_STORAGE_KEY, path);
         setNotice(null);
         setModal(null);
+        setBatch(null);
         setLibraryDetail(null);
         setShowRemote(false);
         setAssetFilter('all');
@@ -1119,6 +1183,7 @@ window.__ModuleLoader__.load({
         setTargetScope(scope);
         setAssetFilter('all');
         setNotice(null);
+        setBatch(null);
         setLibraryDetail(null);
       }
 
@@ -1126,6 +1191,7 @@ window.__ModuleLoader__.load({
         setAssetKind(kind);
         setAssetFilter('all');
         setNotice(null);
+        setBatch(null);
         setLibraryDetail(null);
       }
 
@@ -1348,6 +1414,194 @@ window.__ModuleLoader__.load({
         });
       }
 
+      function batchCandidates() {
+        const entries = assetKind === 'plugins' ? catalog.allPlugins : catalog.allSkills;
+        return entries.filter((entry) => (
+          entry.valid && entry.asset && entry.state === 'library-only'
+        ));
+      }
+
+      function batchScopeLabel() {
+        if (assetKind === 'plugins') return 'profile';
+        return targetScope === 'global'
+          ? '全局'
+          : `当前项目（${basename(data.workspace.projectRoot || data.workspace.workspace || '')}）`;
+      }
+
+      function batchNames(entries) {
+        const names = entries.slice(0, 10).map((entry) => entry.name);
+        return `${names.join('、')}${entries.length > names.length ? ` 等 ${entries.length} 个` : ''}`;
+      }
+
+      function batchFailures(failed) {
+        return `${failed.slice(0, 3).map((item) => `${item.name}：${item.message}`).join('；')}${failed.length > 3 ? `；另有 ${failed.length - 3} 个失败` : ''}`;
+      }
+
+      function openBatchInstall() {
+        if (!data || busy) return;
+        const candidates = batchCandidates();
+        if (!candidates.length) {
+          setNotice({ kind: 'warn', text: '当前这一栏没有「本机缺失、个人库已有」的可安装条目。' });
+          return;
+        }
+        const kindLabel = assetKind === 'plugins' ? '插件' : '技能';
+        const scope = assetKind === 'skills' ? ` · ${batchScopeLabel()}` : '';
+        setBatch({
+          kind: assetKind,
+          title: `一键安装${kindLabel}${scope}`,
+          note: assetKind === 'skills'
+            ? `从个人库安装到「${batchScopeLabel()}」；列表里只有本机当前没有、个人库已有的技能。`
+            : '从个人库安装插件快照；列表里只有本机当前没有的插件。',
+          candidates,
+          selected: candidates.map((entry) => entry.key),
+        });
+      }
+
+      function toggleBatchEntry(key) {
+        setBatch((previous) => {
+          if (!previous) return previous;
+          const selected = new Set(previous.selected);
+          if (selected.has(key)) selected.delete(key);
+          else selected.add(key);
+          return { ...previous, selected: [...selected] };
+        });
+      }
+
+      function toggleBatchAll() {
+        setBatch((previous) => {
+          if (!previous) return previous;
+          const allSelected = previous.selected.length === previous.candidates.length;
+          return { ...previous, selected: allSelected ? [] : previous.candidates.map((entry) => entry.key) };
+        });
+      }
+
+      async function runBatchOperation(entry, direction) {
+        if (entry.kind === 'plugin') {
+          if (direction === 'install') {
+            const result = await rpc('install-plugin', {
+              assetId: entry.asset.assetId,
+              workspace: data.workspace.workspace,
+            });
+            const application = result?.install?.application;
+            if (application === 'failed' || application === 'cancelled' || application === 'overridden') {
+              throw new Error(changeResultText(result.install));
+            }
+            return result;
+          }
+          return rpc('save-plugin', { name: entry.local.name });
+        }
+        if (direction === 'install') {
+          return rpc('install-skill', {
+            assetId: entry.asset.assetId,
+            targetScope,
+            workspace: data.workspace.workspace,
+            projectRoot: data.workspace.projectRoot,
+          });
+        }
+        return rpc('save-skill', {
+          localId: entry.local.localId,
+          workspace: data.workspace.workspace,
+        });
+      }
+
+      async function runBatch(entries, direction) {
+        const failed = [];
+        let done = 0;
+        let pushFailed = 0;
+        let restartRequired = 0;
+        for (const entry of entries) {
+          try {
+            const result = await runBatchOperation(entry, direction);
+            done += 1;
+            if (direction === 'save' && result?.pushError) pushFailed += 1;
+            if (entry.kind === 'plugin' && direction === 'install' && result?.install?.application === 'restart-required') {
+              restartRequired += 1;
+            }
+          } catch (reason) {
+            failed.push({ name: entry.name, message: messageOf(reason) });
+          }
+        }
+        return { done, failed, pushFailed, restartRequired };
+      }
+
+      async function confirmBatchInstall() {
+        const current = batch;
+        if (!current || busy) return;
+        const entries = current.candidates.filter((entry) => current.selected.includes(entry.key));
+        if (!entries.length) {
+          setNotice({ kind: 'warn', text: '先勾选至少一个要安装的条目。' });
+          return;
+        }
+        setBusy(true);
+        setBatch(null);
+        try {
+          const result = await runBatch(entries, 'install');
+          let text = `一键安装完成：成功 ${result.done} 个`;
+          if (result.restartRequired) text += `（其中 ${result.restartRequired} 个需重启 DSH 后生效）`;
+          if (result.failed.length) text += `，失败 ${result.failed.length} 个（${batchFailures(result.failed)}）`;
+          text += '。';
+          setNotice({ kind: result.failed.length ? 'warn' : 'ok', text });
+          await refresh();
+        } catch (reason) {
+          setNotice({ kind: 'err', text: messageOf(reason) });
+        } finally {
+          setBusy(false);
+        }
+      }
+
+      function askSyncAll() {
+        if (!data || busy) return;
+        const entries = assetKind === 'plugins' ? catalog.allPlugins : catalog.allSkills;
+        const installable = entries.filter((entry) => entry.valid && entry.asset && entry.state === 'library-only');
+        const saveable = entries.filter((entry) => entry.valid && entry.local && entry.state === 'local-only');
+        const manual = entries.filter((entry) => (
+          !entry.valid || ['different', 'upgrade', 'outdated'].includes(entry.state)
+        ));
+        const total = installable.length + saveable.length;
+        if (!total) {
+          setNotice({
+            kind: 'warn',
+            text: manual.length
+              ? `这一栏没有可以直接同步的条目；还有 ${manual.length} 个有差异 / 需升级 / 无效的条目，请逐条处理。`
+              : '这一栏没有需要一键同步的条目。',
+          });
+          return;
+        }
+        const lines = [];
+        if (installable.length) lines.push(`安装到本机：${installable.length} 个（${batchNames(installable)}）`);
+        if (saveable.length) lines.push(`保存进个人库：${saveable.length} 个（${batchNames(saveable)}）`);
+        if (manual.length) lines.push(`跳过 ${manual.length} 个有差异 / 可升级 / 库版本较旧 / 无效的条目；它们需要逐条决定，不会自动覆盖。`);
+        if (assetKind === 'skills') {
+          lines.push(`技能范围：${batchScopeLabel()}。只处理这一栏；切换“全局 / 当前项目”请分别执行。`);
+        } else {
+          lines.push('插件是 profile 级资产，不分全局 / 当前项目。');
+        }
+        lines.push('只同步当前这一栏；顺序执行，失败不会回滚已完成的条目。有远端时，每次保存都会提交并尝试 push。');
+        ask({
+          title: `一键同步 · ${assetKind === 'plugins' ? '插件' : `技能 · ${batchScopeLabel()}`}`,
+          confirmLabel: `开始同步（${total}）`,
+          lines,
+          run: async () => {
+            const installed = await runBatch(installable, 'install');
+            const saved = await runBatch(saveable, 'save');
+            return {
+              installed: installed.done,
+              saved: saved.done,
+              failed: [...installed.failed, ...saved.failed],
+              pushFailed: saved.pushFailed,
+              restartRequired: installed.restartRequired,
+            };
+          },
+          success: (result) => {
+            let text = `一键同步完成：安装 ${result.installed} 个，保存 ${result.saved} 个`;
+            if (result.restartRequired) text += `；其中 ${result.restartRequired} 个插件需重启 DSH 后生效`;
+            if (result.pushFailed) text += `；其中 ${result.pushFailed} 个已入库但推送远端失败`;
+            if (result.failed.length) text += `；失败 ${result.failed.length} 个（${batchFailures(result.failed)}）`;
+            return `${text}。`;
+          },
+        });
+      }
+
       async function openLibraryDetail(entry) {
         if (!entry || busy) return;
         const initial = {
@@ -1543,9 +1797,18 @@ window.__ModuleLoader__.load({
         return {
           skills: scopedSkills.filter(visible).sort(byName),
           plugins: scopedPlugins.filter(visible).sort(byName),
+          allSkills: [...scopedSkills].sort(byName),
+          allPlugins: [...scopedPlugins].sort(byName),
           counts,
         };
       }, [data, query, targetScope, assetKind, assetFilter]);
+      const bulkEntries = assetKind === 'plugins' ? catalog.allPlugins : catalog.allSkills;
+      const bulkInstallCount = bulkEntries.filter((entry) => (
+        entry.valid && entry.asset && entry.state === 'library-only'
+      )).length;
+      const bulkSyncCount = bulkEntries.filter((entry) => (
+        entry.valid && (entry.state === 'library-only' || entry.state === 'local-only')
+      )).length;
 
       if (loading && !data) {
         return h('div', { className: 'dpk-root' },
@@ -1862,6 +2125,22 @@ window.__ModuleLoader__.load({
                     h('option', { value: 'synced' }, `已同步 / 已安装（${catalog.counts.synced}）`),
                     h('option', { value: 'invalid' }, `无效（${catalog.counts.invalid}）`),
                   ),
+                  h('div', { className: 'dpk-bulk-actions' },
+                    h('button', {
+                      type: 'button',
+                      className: 'dpk-btn dpk-btn-small',
+                      disabled: busy || loading,
+                      onClick: openBatchInstall,
+                      title: '只列出本机没有、个人库已有的技能或插件；勾选后一次安装',
+                    }, `一键安装（${bulkInstallCount}）`),
+                    h('button', {
+                      type: 'button',
+                      className: 'dpk-btn dpk-btn-small',
+                      disabled: busy || loading,
+                      onClick: askSyncAll,
+                      title: '把当前栏里可安装的装入本机、仅本机的存进个人库；有差异的不会自动处理',
+                    }, `一键同步（${bulkSyncCount}）`),
+                  ),
                 ),
 
                 h('div', { className: 'dpk-note dpk-detail-hint' },
@@ -1917,6 +2196,14 @@ window.__ModuleLoader__.load({
         h(LibraryDetailModal, {
           state: libraryDetail,
           onClose: () => setLibraryDetail(null),
+        }),
+        h(BatchInstallModal, {
+          batch,
+          busy,
+          onClose: () => { if (!busy) setBatch(null); },
+          onToggle: toggleBatchEntry,
+          onToggleAll: toggleBatchAll,
+          onConfirm: confirmBatchInstall,
         }),
       );
     }
@@ -2649,6 +2936,7 @@ window.__ModuleLoader__.load({
       .dpk-toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:10px 0 12px; }
       .dpk-status-select { flex:0 0 auto; width:auto; min-width:106px; max-width:170px; }
       .dpk-search { flex:1; min-width:150px; }
+      .dpk-bulk-actions { display:flex; flex-wrap:wrap; gap:6px; margin-left:auto; }
       .dpk-target { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
       .dpk-target-label { font-size:11px; color:var(--dsw-alias-label-secondary); white-space:nowrap; }
       .dpk-section-head { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; margin-top:2px; }
@@ -2715,6 +3003,16 @@ window.__ModuleLoader__.load({
       .dpk-backdrop { position:fixed; inset:0; z-index:20000; background:rgba(0,0,0,.48); display:flex; align-items:center; justify-content:center; padding:20px; box-sizing:border-box; }
       .dpk-modal { width:min(520px, 100%); max-height:84vh; overflow:auto; border:1px solid var(--dsw-alias-border-l2); border-radius:14px; background:var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-layer-2)); color:var(--dsw-alias-label-primary); box-shadow:0 18px 60px rgba(0,0,0,.35); padding:14px; box-sizing:border-box; }
       .dpk-modal-wide { width:min(760px, 100%); }
+      .dpk-batch-modal .dpk-modal-body { gap:10px; }
+      .dpk-batch-checkall { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--dsw-alias-label-secondary); cursor:pointer; }
+      .dpk-batch-list { display:flex; flex-direction:column; max-height:42vh; overflow:auto; border:1px solid var(--dsw-alias-border-l1); border-radius:8px; background:var(--dsw-alias-bg-base); }
+      .dpk-batch-row { display:flex; align-items:flex-start; gap:9px; padding:8px 9px; cursor:pointer; }
+      .dpk-batch-row + .dpk-batch-row { border-top:1px solid var(--dsw-alias-border-l1); }
+      .dpk-batch-row:hover { background:var(--dsw-alias-interactive-bg-hover); }
+      .dpk-batch-row input { margin-top:2px; flex:0 0 auto; }
+      .dpk-batch-copy { display:flex; flex-direction:column; gap:2px; min-width:0; }
+      .dpk-batch-name { font-size:12px; font-weight:600; overflow-wrap:anywhere; }
+      .dpk-batch-desc { font-size:11px; line-height:1.5; color:var(--dsw-alias-label-secondary); overflow-wrap:anywhere; }
       .dpk-modal-head { display:flex; justify-content:space-between; align-items:center; gap:10px; }
       .dpk-modal-body { margin:9px 0 12px; display:flex; flex-direction:column; gap:5px; }
       .dpk-modal-line { font-size:12px; color:var(--dsw-alias-label-secondary); overflow-wrap:anywhere; white-space:pre-wrap; }
@@ -2772,6 +3070,7 @@ window.__ModuleLoader__.load({
         .dpk-add-grid { grid-template-columns:1fr; }
         .dpk-source-path { display:none; }
         .dpk-tab { padding:6px 4px; font-size:11px; }
+        .dpk-bulk-actions { margin-left:0; }
       }
     `;
 
