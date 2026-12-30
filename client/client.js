@@ -760,6 +760,36 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function KindGlyph({ kind }) {
+      if (kind === 'plugin') {
+        return h('svg', { width: 20, height: 20, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': 'true' },
+          h('path', { d: 'M9 3.5v4.2M15 3.5v4.2M7 7.7h10v3.1a5 5 0 0 1-10 0V7.7ZM12 15.8v4.7', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+        );
+      }
+      return h('svg', { width: 20, height: 20, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': 'true' },
+        h('path', { d: 'M12 3.2l1.8 4.8 4.8 1.8-4.8 1.8L12 16.4l-1.8-4.8L5.4 9.8l4.8-1.8L12 3.2Z', stroke: 'currentColor', strokeWidth: 1.5, strokeLinejoin: 'round' }),
+        h('path', { d: 'M18.6 14.4l.8 2.1 2.1.8-2.1.8-.8 2.1-.8-2.1-2.1-.8 2.1-.8.8-2.1Z', stroke: 'currentColor', strokeWidth: 1.3, strokeLinejoin: 'round' }),
+      );
+    }
+
+    function CatalogCard({ kind, title, badges, actions, children }) {
+      return h('div', { className: `dpk-cat-card dpk-cat-card-${kind}` },
+        h('div', { className: 'dpk-cat-icon', 'aria-hidden': 'true' }, h(KindGlyph, { kind })),
+        h('div', { className: 'dpk-cat-main' },
+          h('div', { className: 'dpk-cat-head' },
+            h('div', { className: 'dpk-cat-title' }, title),
+            badges?.length
+              ? h('div', { className: 'dpk-row-badges dpk-cat-badges' }, ...badges.filter(Boolean).map((item, index) => (
+                  item && React.isValidElement(item) ? React.cloneElement(item, { key: `${index}-${item.key || 'b'}` }) : item
+                )))
+              : null,
+          ),
+          ...children,
+        ),
+        actions ? h('div', { className: 'dpk-cat-actions' }, actions) : null,
+      );
+    }
+
     function PersonalKitSection({ surface = 'library' } = {}) {
       const workspaces = useWorkspaces();
       const [workspace, setWorkspace] = useState(() => readStored(WORKSPACE_STORAGE_KEY));
@@ -1258,7 +1288,7 @@ window.__ModuleLoader__.load({
         const asset = entry.asset;
         const local = entry.local;
         const state = catalogState(entry.state);
-        const rows = [badge(state[0], state[1])];
+        const rows = [badge('技能', 'skill'), badge(state[0], state[1])];
         if (local?.valid && local.status) rows.push(statusBadge(local));
         if (local?.valid && local.invocation && !local.invocation.modelInvocable && !local.invocation.userInvocable) {
           rows.push(badge('已停用', 'muted'));
@@ -1298,7 +1328,8 @@ window.__ModuleLoader__.load({
           }
           actions = buttons.length ? h('div', { className: 'dpk-inline-actions' }, ...buttons) : null;
         }
-        return h(AssetRow, {
+        return h(CatalogCard, {
+          kind: 'skill',
           key: entry.key,
           title: entry.name,
           badges: rows,
@@ -1322,7 +1353,7 @@ window.__ModuleLoader__.load({
         const asset = entry.asset;
         const local = entry.local;
         const state = catalogState(entry.state);
-        const rows = [entry.state === 'synced' ? badge('已安装', 'ok') : badge(state[0], state[1])];
+        const rows = [badge('插件', 'plugin'), entry.state === 'synced' ? badge('已安装', 'ok') : badge(state[0], state[1])];
         if (local) rows.push(badge(local.enabled ? '已启用' : '未启用', local.enabled ? 'ok' : 'muted'));
         let actions = null;
         if (entry.valid) {
@@ -1372,7 +1403,8 @@ window.__ModuleLoader__.load({
         const versionLine = local?.version && asset?.version && local.version !== asset.version
           ? `本机 @${local.version} → 库 @${asset.version}`
           : null;
-        return h(AssetRow, {
+        return h(CatalogCard, {
+          kind: 'plugin',
           key: entry.key,
           title: `${entry.name}${entry.version ? ` @${entry.version}` : ''}`,
           badges: rows,
@@ -1480,11 +1512,13 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'dpk-tabs dpk-main-tabs', role: 'tablist', 'aria-label': '个人库资产类型' },
                   h('button', {
                     type: 'button', role: 'tab', 'aria-selected': assetKind === 'skills',
+                    'data-kind': 'skills',
                     className: `dpk-tab ${assetKind === 'skills' ? 'dpk-tab-active' : ''}`,
                     onClick: () => chooseAssetKind('skills'),
                   }, '技能'),
                   h('button', {
                     type: 'button', role: 'tab', 'aria-selected': assetKind === 'plugins',
+                    'data-kind': 'plugins',
                     className: `dpk-tab ${assetKind === 'plugins' ? 'dpk-tab-active' : ''}`,
                     onClick: () => chooseAssetKind('plugins'),
                   }, '插件'),
@@ -2276,6 +2310,8 @@ window.__ModuleLoader__.load({
       .dpk-tab { flex:1; min-width:0; display:inline-flex; align-items:center; justify-content:center; gap:4px; background:transparent; border:0; color:var(--dsw-alias-label-secondary); padding:6px 8px; font:inherit; font-size:12px; cursor:pointer; border-radius:7px; white-space:nowrap; }
       .dpk-tab:hover { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-label-primary); }
       .dpk-tab-active { color:var(--dsw-alias-label-primary); background:var(--dsw-alias-bg-base); box-shadow:0 0 0 1px var(--dsw-alias-border-l2); font-weight:600; }
+      .dpk-main-tabs .dpk-tab-active[data-kind="skills"] { color:var(--dsw-alias-state-business-primary); background:var(--dsw-alias-state-business-tertiary); box-shadow:inset 0 0 0 1px var(--dsw-alias-state-business-primary); }
+      .dpk-main-tabs .dpk-tab-active[data-kind="plugins"] { color:var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary)); background:var(--dsw-alias-state-warn-tertiary); box-shadow:inset 0 0 0 1px var(--dsw-alias-state-warn-primary); }
       .dpk-tab .dpk-count { margin-left:0; }
       .dpk-count { display:inline-block; margin-left:4px; min-width:16px; padding:0 4px; border-radius:999px; background:var(--dsw-alias-bg-layer-2); font-size:10px; text-align:center; color:var(--dsw-alias-label-secondary); }
       .dpk-stats { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); margin:10px 0 0; border:1px solid var(--dsw-alias-border-l1); border-radius:10px; overflow:hidden; background:var(--dsw-alias-bg-layer-1); }
@@ -2294,6 +2330,23 @@ window.__ModuleLoader__.load({
       .dpk-section-gap { margin-top:14px; }
       .dpk-row { border:1px solid var(--dsw-alias-border-l1); border-radius:10px; background:var(--dsw-alias-bg-base); padding:9px 10px; display:flex; gap:10px; align-items:flex-start; justify-content:space-between; }
       .dpk-row:hover { border-color:var(--dsw-alias-border-l2); }
+      .dpk-cat-card { display:flex; align-items:flex-start; gap:11px; padding:12px 13px 12px 11px; border:1px solid var(--dsw-alias-border-l1); border-left:3px solid var(--dsw-alias-border-l2); border-radius:12px; background:var(--dsw-alias-bg-layer-1); min-width:0; }
+      .dpk-cat-card-skill { border-left-color:var(--dsw-alias-state-business-primary); background-image:linear-gradient(90deg, var(--dsw-alias-state-business-tertiary) 0, transparent 46%); }
+      .dpk-cat-card-plugin { border-left-color:var(--dsw-alias-state-warn-primary); background-image:linear-gradient(90deg, var(--dsw-alias-state-warn-tertiary) 0, transparent 46%); }
+      .dpk-cat-card:hover { border-color:var(--dsw-alias-border-l2); border-left-color:var(--dsw-alias-state-business-primary); }
+      .dpk-cat-card-plugin:hover { border-left-color:var(--dsw-alias-state-warn-primary); }
+      .dpk-cat-icon { flex:0 0 34px; width:34px; height:34px; display:flex; align-items:center; justify-content:center; border-radius:10px; margin-top:1px; }
+      .dpk-cat-card-skill .dpk-cat-icon { background:var(--dsw-alias-state-business-tertiary); color:var(--dsw-alias-state-business-primary); }
+      .dpk-cat-card-plugin .dpk-cat-icon { background:var(--dsw-alias-state-warn-tertiary); color:var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary)); }
+      .dpk-cat-main { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
+      .dpk-cat-head { display:flex; align-items:center; flex-wrap:wrap; gap:7px; min-width:0; }
+      .dpk-cat-title { font-weight:650; font-size:13px; line-height:1.45; overflow-wrap:anywhere; }
+      .dpk-cat-badges { margin-top:0; }
+      .dpk-cat-actions { flex:0 0 auto; max-width:45%; display:flex; justify-content:flex-end; }
+      .dpk-cat-actions .dpk-inline-actions { justify-content:flex-end; }
+      .dpk-cat-card .dpk-row-subtitle { margin-top:3px; }
+      .dpk-cat-card .dpk-row-meta { margin-top:2px; }
+      .dpk-cat-card .dpk-errors { margin-top:3px; }
       .dpk-row-main { min-width:0; flex:1; }
       .dpk-row-title { font-weight:600; font-size:12px; overflow-wrap:anywhere; }
       .dpk-skill-title-btn { border:0; padding:0; background:transparent; color:inherit; font:inherit; font-weight:inherit; text-align:left; cursor:pointer; overflow-wrap:anywhere; }
@@ -2304,6 +2357,8 @@ window.__ModuleLoader__.load({
       .dpk-chip-muted { background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-secondary); }
       .dpk-chip-ok { background:var(--dsw-alias-state-success-tertiary); color:var(--dsw-alias-state-success-primary); }
       .dpk-chip-info { background:var(--dsw-alias-state-business-tertiary); color:var(--dsw-alias-state-business-primary); }
+      .dpk-chip-skill { background:var(--dsw-alias-state-business-tertiary); color:var(--dsw-alias-state-business-primary); font-weight:650; }
+      .dpk-chip-plugin { background:var(--dsw-alias-state-warn-tertiary); color:var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary)); font-weight:650; }
       .dpk-chip-warn { background:var(--dsw-alias-state-warn-tertiary); color:var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary)); }
       .dpk-chip-error { background:var(--dsw-alias-state-error-tertiary); color:var(--dsw-alias-state-error-primary); }
       .dpk-row-subtitle { margin-top:4px; color:var(--dsw-alias-label-secondary); font-size:11px; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
