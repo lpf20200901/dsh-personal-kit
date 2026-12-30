@@ -24,6 +24,7 @@
 - 个人库条目只读详情：卡片保持简短（标题、描述、状态与动作），点开 `library-detail` RPC 的 `LibraryDetailModal`。技能显示说明、个人库路径、本机路径、来源、库与本机的文件差异和两份正文；插件显示版本比较、说明、快照文件列表与安装来源。超过 1 MB 的文件不预览正文；详情不提供编辑或写入。
 - 个人库批量操作：工具栏提供「一键安装（N）」与「一键同步（N）」。一键安装只取当前类别与作用域下 valid、asset 存在且状态为 `library-only` 的条目，在 `BatchInstallModal` 中逐项勾选（默全选）后顺序调用现有安装 RPC；一键同步先在确认框预览，再安装 `library-only`、存入 `local-only`，跳过 `different` / `upgrade` / `outdated` / invalid。按顺序执行、单项失败继续、不回滚已完成项，不自动覆盖冲突；保存项若无远端或 push 失败只在结果中说明。插件安装返回 `restart-required` 时同样计入成功并提示重启。技能按当前 scope 分开执行，插件为 profile 级一栏。
 - 个人技能来源标签：来自插件包的技能按生效路径里的 `node_modules/<包名>/` 写出 `来自插件：<包名>`；其他技能显示全局 / 项目根或 DSH 内置来源。`effectiveProvider` 只是 DSH 当前统一的 provider（不能区分插件），不用于来源标签。
+- 插件信息：设置 → 个人技能与侧栏 → 个人库的底部都渲染 `pluginInfoCard()`（`插件信息` 标题、欢迎 Star 的仓库链接、插件名与版本、GitHub 行、一句话简介）。`PLUGIN_INFO.version` 必须与 `package.json` 的版本一致，由客户端/清单测试钉住；不引外部图片或依赖。
 - 私有仓库创建、克隆、连接已有目录、绑定远端、手动刷新（fast-forward）。
 - 插件双向：把已安装的 profile 插件存成包快照；从个人库用官方 `pluginManager.installBundle()` 安装。
 - 插件展示信息：`locale/zh.json` 与 `locale/en.json` 的 `meta.title` / `description` / `detail`，以及 `icon.svg`、`docs/DETAIL*.md`；插件详情的预览图用 `docs/preview.svg`。

@@ -282,3 +282,10 @@
 - 在同一临时库另造全局技能 `bulk-local-one`：刷新后出现「一键同步（1）」，确认层显示「保存进个人库：1 个（bulk-local-one）」及顺序/不回滚说明；确认后提示「一键同步完成：安装 0 个，保存 1 个。」，刷新后该技能显示已同步，临时库新增 `59c88a9 chore: 保存技能 bulk-local-one`。
 - 清理：config 恢复为真实个人库（`repoDir=D:\DSH\personal-kit`，远端 `git@github.com:lpf20200901/personal-kit.git`，分支 `main`），删除临时技能与 `.tmp/bulk-ui`；真实库 `git status` 干净，刷新后回到真实库并显示 8 项已同步、可安装 0、可入库 0。
 - 本轮 UI 只验证了技能的批量安装/同步；插件批量走同一套批量状态机，但未在真实库上执行插件批量的 UI 端到端（避免改真实已装插件）。
+
+## 2026-12-30 个人技能 / 个人库底部的插件信息卡
+
+- 用户确认上轮界面可用，同时指出设置里的「个人技能」还缺插件信息（介绍、版本、欢迎 Star 等）。参照其它 4 个插件的「插件信息」卡补上：标题「插件信息」，欢迎 Star 的仓库链接，插件行 `dsh-personal-kit (v0.1.0)`，GitHub 行 `lpf20200901/dsh-personal-kit`，一句简介。
+- 同一张 `pluginInfoCard()` 放在两个位置：设置 → 个人技能底部、侧栏 → 个人库底部。`PLUGIN_INFO.version` 与 `package.json` 版本一致性由 `client and manifest` 测试断言。
+- 已重装本地 bundle 并实机验证（DSH 0.4.0-rc.1）：设置 → 个人技能底部出现完整卡片，三个链接 URL 分别为仓库根、README 锚点与仓库根；侧栏 → 个人库底部也出现同一张卡；无控制台异常。
+- 自动化：`node --check client/client.js` 通过；完整 **21 passed / 0 failed**，`--core` **14 passed / 0 failed**（断言加在既有测试里，未增加测试条数）。

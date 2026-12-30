@@ -1192,6 +1192,15 @@ test('client and manifest: expected slot/route declarations, no prebuilt depende
   assert.match(client, /PersonalKitSettingsRoot/);
   assert.match(client, /function PersonalSkillsSection\(/);
   assert.match(client, /function PersonalKitSettingsRoot\(\) \{\s*return h\(PersonalSkillsSection\)/);
+  const pluginInfo = client.match(/const PLUGIN_INFO = \{([\s\S]*?)\n\s*\};/);
+  assert.ok(pluginInfo, 'personal kit should declare plugin info metadata');
+  assert.equal(pluginInfo[1].includes(`version: '${pkg.version}'`), true, 'client plugin version must match package.json');
+  assert.match(pluginInfo[1], /github: 'lpf20200901\/dsh-personal-kit'/);
+  assert.match(pluginInfo[1], /slogan: '.*欢迎 Star/);
+  assert.match(client, /function pluginInfoCard\(/);
+  assert.equal(client.split('pluginInfoCard(),').length - 1 >= 2, true, 'plugin info card should render in both surfaces');
+  assert.match(client, /插件信息/);
+  assert.match(client, /GitHub/);
   const settingsStart = client.indexOf('function PersonalSkillsSection(');
   const settingsEnd = client.indexOf('function PersonalKitGlyph', settingsStart);
   assert.notEqual(settingsStart, -1);

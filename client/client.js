@@ -9,6 +9,13 @@ window.__ModuleLoader__.load({
     const PANEL_KEY = 'personal-kit';
     const WORKSPACE_STORAGE_KEY = 'dsh-personal-kit.workspace';
     const PAGE_SIZE = 12;
+    // 与其它四个插件相同的「插件信息」卡数据；version 必须与 package.json 一致。
+    const PLUGIN_INFO = {
+      name: 'dsh-personal-kit',
+      version: '0.1.0',
+      github: 'lpf20200901/dsh-personal-kit',
+      slogan: '私有 Git 管好你的技能与插件快照 · 欢迎 Star ⭐',
+    };
     let workspacesStore = null;
     const workspaceListeners = new Set();
 
@@ -315,6 +322,28 @@ window.__ModuleLoader__.load({
           skillsSurface
             ? '查看本机技能的生效状态、来源与无效原因；把可管理的技能存回你的个人库。'
             : '你的私有 Git 目录里的技能与插件快照，与本机已装资产合在一起看：缺的安装，有的同步，有差异的逐条处理。'),
+      );
+    }
+
+    function pluginInfoCard() {
+      const repo = 'https://github.com/' + PLUGIN_INFO.github;
+      const row = (key, label, value, href, title) => h('a', {
+        key, className: 'dpk-info-row', href, target: '_blank', rel: 'noreferrer', title: title || '',
+      }, [
+        h('span', { key: 'l', className: 'dpk-info-label' }, label),
+        h('span', { key: 'v', className: 'dpk-info-value' }, value),
+      ]);
+      return h('div', { key: 'plugin-info', className: 'dpk-info' },
+        h('div', { className: 'dpk-info-head' },
+          h('span', { className: 'dpk-info-title' }, '插件信息'),
+          h('a', {
+            className: 'dpk-info-slogan', href: repo, target: '_blank', rel: 'noreferrer',
+          }, PLUGIN_INFO.slogan),
+        ),
+        row('name', '插件', `${PLUGIN_INFO.name} (v${PLUGIN_INFO.version})`, `${repo}#readme`, '到 GitHub 看这个插件'),
+        row('gh', 'GitHub', PLUGIN_INFO.github, repo, PLUGIN_INFO.github),
+        h('div', { className: 'dpk-info-desc' },
+          '一个私有 Git 仓库，集中管理个人技能与插件快照；安装到本机时仍由你逐条确认。'),
       );
     }
 
@@ -2186,6 +2215,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'dpk-footnote' },
             'v0.1.0 边界：只手动同步一个私有库；不自动 pull/push，不自动合并，不删除远端条目，不搬工作台配置，不管理多个 profile。',
           ),
+          pluginInfoCard(),
         ),
         h(ConfirmModal, {
           modal,
@@ -2822,6 +2852,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'dpk-footnote' },
             '个人技能只看本机文件；个人库的拉取、保存、安装和远端同步不在这里。',
           ),
+          pluginInfoCard(),
         ),
         h(ConfirmModal, {
           modal,
@@ -3060,6 +3091,16 @@ window.__ModuleLoader__.load({
       .dpk-add-target { margin-top:7px; }
       .dpk-textarea { resize:vertical; min-height:100px; line-height:1.55; }
       .dpk-footnote { margin-top:16px; font-size:10px; color:var(--dsw-alias-label-tertiary); line-height:1.5; }
+      .dpk-info { margin-top:10px; border:1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.35)); border-radius:10px; background:var(--dsw-alias-bg-layer-1, rgba(128,128,128,.06)); padding:9px 11px; }
+      .dpk-info-head { display:flex; align-items:baseline; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:4px; }
+      .dpk-info-title { font-weight:600; }
+      .dpk-info-slogan { color:var(--dsw-alias-brand-primary, #4da3ff); font-size:12px; text-decoration:none; }
+      .dpk-info-slogan:hover { text-decoration:underline; }
+      .dpk-info-row { display:flex; align-items:baseline; gap:10px; padding:2px 0; color:inherit; text-decoration:none; cursor:pointer; }
+      .dpk-info-row:hover .dpk-info-value { text-decoration:underline; }
+      .dpk-info-label { width:64px; flex:none; opacity:.65; }
+      .dpk-info-value { word-break:break-all; }
+      .dpk-info-desc { margin-top:4px; font-size:11px; color:var(--dsw-alias-label-tertiary); line-height:1.5; }
       @media (max-width:620px) {
         .dpk-row { flex-direction:column; }
         .dpk-row-actions { align-self:flex-end; }
