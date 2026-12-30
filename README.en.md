@@ -2,9 +2,22 @@
 
 A **private Git-backed library for your DSH skills and plugin snapshots**. Put your own skills and DSH plugin package snapshots in a private repository, then inspect and install them on demand on any machine with DSH.
 
-This is **v0.1.0 local development** (same feature scope as the future v1.0.0). It does not own your assets or create repositories for other people; it is a reviewable bridge between your machines and your private repository.
+This is **v1.0.0**, the first public release. It does not own your assets or create repositories for other people; it is a reviewable bridge between your machines and your private repository.
 
-## What v0.1.0 does
+## Install
+
+```bash
+# From npm
+dsh plugin --profile desktop add dsh-personal-kit   # use `web` for the community build
+```
+
+After the market entry is merged, you can also search for `dsh-personal-kit` in the DSH plugin market. Once installed, **Settings → Personal skills** and **Personal library** in the sidebar become available.
+
+## Compatibility
+
+**Supported: DSH 0.3.0-rc.1 and newer (covers 0.3.x and 0.4.x). DSH 0.1.x and 0.2.x are not supported; the host rejects the plugin at load time with a message.** The manifest declares `engines.dsh >=0.2.3` (and the same peer range); the currently shipped 0.1.x and 0.2.x prereleases fall below that bound.
+
+## What v1.0.0 does
 
 - **Settings → Personal skills**: an independent local skill manager that only manages skills actually present on this machine. It does not depend on the personal library configuration. Three tabs: **Global skills** (global root and other read-only local roots), **Project skills** (the current project's `.dsh/skills` and `.agents/skills`), and **Trash**. Pick the current project context under the **Project skills** tab; inspect effective status, origin, shadowing, invalid reasons and read-only state; skills provided by a plugin name that plugin, while other skills name their global or project root. Move a skill from a managed root to the local trash, restore it, or permanently delete that trash entry. Restore never overwrites an existing skill at the original path. Trash stays local and never changes the library or its remote. The summary strip follows the active tab (local skills, DSH-loaded skills, disabled skills and diagnostics; a note also checks each Agent preset). Trash has no summary strip. Filter by status (including disabled), group by source root with collapsible sections, and search by name, description or path.
 - **Details and invocation switches**: click a skill name or **Details** to see the full `SKILL.md`, its path, size, modified time and the presets that load it. A managed skill has a one-click row switch; inside Details, **Model auto-invocation** and **/ command available** can be toggled independently. These actions only edit the two frontmatter switches, back up the file first, and never touch the body.
@@ -33,7 +46,7 @@ The local library has a `.gitattributes` file (`* -text`) so byte hashes of skil
 
 - No tokens are stored; a repository URL containing userinfo is rejected.
 - Only one DSH Connection-authenticated same-origin RPC route is registered: `POST /api/dsh-personal-kit/rpc`. No separate `webServer.register` route and no hand-written loopback/Origin check.
-- The library should itself be private. v0.1.0 does not verify that on GitHub.
+- The library should itself be private. The plugin does not verify that on GitHub.
 - Copying/hashing skips `node_modules`, `.git`, caches, symlinks and common credential filenames (`.env*`, `.npmrc`, private keys, certificates, etc.).
 - Pulls are fast-forward-only; a dirty work tree, divergence or local-only commits produce a clear message instead of a destructive action.
 - Private repositories may still contain sensitive text; review the preview.
@@ -41,7 +54,7 @@ The local library has a `.gitattributes` file (`* -text`) so byte hashes of skil
 
 ## Development
 
-Requires Node.js >=20, Git, zero runtime dependencies. Develop baseline: DSH 0.3.0-rc.4.
+Requires Node.js >=20, Git, zero runtime dependencies. Verified on DSH 0.3.0-rc.4 and 0.4.0-rc.1.
 
 ```powershell
 node --check src/host/index.mjs
@@ -56,8 +69,6 @@ Design: [docs/design.md](docs/design.md). Manual acceptance checklist: [docs/acc
 - Only skills and DSH plugin packages — not whole-workbench sync (settings, sessions, credentials).
 - One local library and one DSH profile; manual fast-forward only; no automatic sync.
 - Plugin snapshot files do not include pnpm-resolved dependencies; complex plugins may need an npm/git source to install.
-- Not ready to be called stable until real-machine acceptance passes. The first public release will be **v1.0.0**, per project convention.
-
 ## License
 
 MIT.

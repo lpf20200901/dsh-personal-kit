@@ -188,7 +188,7 @@ export function fastForward(repoDir, branch = 'main') {
   const before = divergence(repoDir, branch);
   if (!before.ok) throw new Error(`找不到 origin/${branch}，请先刷新远端`);
   if (before.ahead > 0 && before.behind > 0) {
-    throw new Error('本地分支和远端已经分叉；v0.1.0 只做快进，不会 merge/rebase/force push');
+    throw new Error('本地分支和远端已经分叉；本插件只做快进，不会 merge/rebase/force push');
   }
   // A fetch can be a no-op, but a dirty working tree still makes the
   // operation unsafe to report as a successful sync. Keep the promise of

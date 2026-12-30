@@ -1179,7 +1179,7 @@ test('client and manifest: expected slot/route declarations, no prebuilt depende
   const client = fs.readFileSync(path.join(root, 'client', 'client.js'), 'utf8');
   const host = fs.readFileSync(path.join(root, 'src', 'host', 'index.mjs'), 'utf8');
   assert.equal(pkg.name, 'dsh-personal-kit');
-  assert.equal(pkg.version, '0.1.0');
+  assert.equal(pkg.version, '1.0.0');
   assert.equal(pkg.dsh.client.platform, 'web');
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml');
   assert.equal(pkg.dependencies, undefined);

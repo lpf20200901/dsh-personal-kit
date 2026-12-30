@@ -1,6 +1,6 @@
 {
   "name": "dsh-personal-kit",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "A private Git-backed library for your skills and DSH plugin snapshots: one catalog, install on demand. Inspired by the UX of dsh-skills-manager and dsh-skillpie; independent implementation, no affiliation.",
   "repository": {
     "type": "git",

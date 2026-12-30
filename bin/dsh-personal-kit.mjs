@@ -7,7 +7,7 @@ import { validateLibrary } from '../src/core/library.mjs';
 import { readPersonalKitConfig } from '../src/core/config.mjs';
 
 function help() {
-  console.log(`dsh-personal-kit 0.1.0 — 私有 Git 个人技能/插件库的离线检查工具
+  console.log(`dsh-personal-kit 1.0.0 — 私有 Git 个人技能/插件库的离线检查工具
 
 用法：
   dsh-personal-kit status [--json] [--workspace <目录>]

@@ -12,7 +12,7 @@ window.__ModuleLoader__.load({
     // 与其它四个插件相同的「插件信息」卡数据；version 必须与 package.json 一致。
     const PLUGIN_INFO = {
       name: 'dsh-personal-kit',
-      version: '0.1.0',
+      version: '1.0.0',
       github: 'lpf20200901/dsh-personal-kit',
       slogan: '私有 Git 管好你的技能与插件快照 · 欢迎 Star ⭐',
     };
@@ -316,7 +316,7 @@ window.__ModuleLoader__.load({
     function intro(surface) {
       const skillsSurface = surface === 'skills';
       return h('div', { className: 'dpk-intro' },
-        h('div', { className: 'dpk-kicker' }, 'DSH PERSONAL KIT · 0.1.0'),
+        h('div', { className: 'dpk-kicker' }, 'DSH PERSONAL KIT · 1.0.0'),
         h('h2', { className: 'dpk-heading' }, skillsSurface ? '个人技能' : '个人库'),
         h('p', { className: 'dpk-muted' },
           skillsSurface
@@ -381,7 +381,7 @@ window.__ModuleLoader__.load({
             : null,
         ),
         h('p', { className: 'dpk-muted' },
-          'v0.1.0 只用 Git，不需要 GitHub API、插件内令牌或云服务；能否访问私有仓库由本机 Git 凭据决定。'),
+          'v1.0.0 只用 Git，不需要 GitHub API、插件内令牌或云服务；能否访问私有仓库由本机 Git 凭据决定。'),
         h('div', { className: 'dpk-segments', role: 'tablist' },
           modeButton('create', '新建本地库'),
           modeButton('clone-library', '克隆私有仓库'),
@@ -1279,7 +1279,7 @@ window.__ModuleLoader__.load({
           lines: [
             `远端地址：${value}`,
             '会执行 git remote add/set-url，然后尝试把当前分支推送到远端。',
-            '首次推送失败时，远端地址仍会保存，本地提交不会丢；v0.1.0 不会替你拉取或合并远端。',
+            '首次推送失败时，远端地址仍会保存，本地提交不会丢；v1.0.0 不会替你拉取或合并远端。',
             'Git 地址不能包含用户名或令牌，请交给本机 Git 凭据管理器。',
           ],
           run: () => rpc('attach-remote', { remote: value, branch: data.config?.branch || 'main' }),
@@ -2213,7 +2213,7 @@ window.__ModuleLoader__.load({
             : null,
 
           h('div', { className: 'dpk-footnote' },
-            'v0.1.0 边界：只手动同步一个私有库；不自动 pull/push，不自动合并，不删除远端条目，不搬工作台配置，不管理多个 profile。',
+            'v1.0.0 边界：只手动同步一个私有库；不自动 pull/push，不自动合并，不删除远端条目，不搬工作台配置，不管理多个 profile。',
           ),
           pluginInfoCard(),
         ),
@@ -2527,7 +2527,7 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'dpk-root' },
           h('div', { className: 'dpk-top' },
             h('div', { className: 'dpk-intro' },
-              h('div', { className: 'dpk-kicker' }, 'DSH PERSONAL KIT · 0.1.0'),
+              h('div', { className: 'dpk-kicker' }, 'DSH PERSONAL KIT · 1.0.0'),
               h('h2', { className: 'dpk-heading' }, '个人技能'),
             ),
           ),
@@ -2539,7 +2539,7 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'dpk-root' },
           h('div', { className: 'dpk-top' },
             h('div', { className: 'dpk-intro' },
-              h('div', { className: 'dpk-kicker' }, 'DSH PERSONAL KIT · 0.1.0'),
+              h('div', { className: 'dpk-kicker' }, 'DSH PERSONAL KIT · 1.0.0'),
               h('h2', { className: 'dpk-heading' }, '个人技能'),
             ),
           ),
@@ -2739,7 +2739,7 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'dpk-root' },
         h('div', { className: 'dpk-top' },
           h('div', { className: 'dpk-intro' },
-            h('div', { className: 'dpk-kicker' }, 'DSH PERSONAL KIT · 0.1.0'),
+            h('div', { className: 'dpk-kicker' }, 'DSH PERSONAL KIT · 1.0.0'),
             h('h2', { className: 'dpk-heading' }, '个人技能'),
             h('p', { className: 'dpk-muted' },
               '只管理这台电脑上实际存在的技能。个人库、远端和同步只在侧栏「个人库」里处理。'),

@@ -881,7 +881,7 @@ export function createPersonalKitService(options = {}) {
     const meta = readPluginPackage(srcDir);
     if (!meta.valid) throw new Error(`本机已装插件缺少可用包：${meta.errors.join('；')}`);
     if (!meta.packageJson?.dsh?.bundle?.patch) {
-      throw new Error('这个包不是 DSH bundle 插件（缺少 dsh.bundle.patch），v0.1.0 只保存可装回的插件包');
+      throw new Error('这个包不是 DSH bundle 插件（缺少 dsh.bundle.patch），只保存可装回的插件包');
     }
     const targetDir = pluginAssetDir(config.repoDir, name);
     const backups = [];
