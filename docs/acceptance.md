@@ -263,3 +263,12 @@
 - 主标签「技能 / 插件」的 active 状态分别用蓝、橙底色/文字，不再是深色下几乎看不出差异的中性样式。
 - 实机验证（DSH 0.4.0-rc.1，`http://127.0.0.1:42348/`，侧栏 → 个人库）：技能主标签 `全部状态（8）`、渲染 8 张蓝色技能卡；切到「插件」后 `全部状态（17）`、17 张橙色插件卡，无技能作用域或项目上下文控件。标签的 `aria-selected` 与底色、文字色切换均正确。
 - 自动化：`node --check client/client.js` 通过；完整 **21 passed / 0 failed**，`--core` **14 passed / 0 failed**。
+
+## 2026-12-30 个人库只读详情、精简卡片与技能来源
+
+- 服务：新增 `getLibraryDetail` 和 `library-detail` RPC。技能详情读取个人库与本机两边的 `SKILL.md`，返回各自路径、差异计数、正文和上限错误；插件详情读取 `package.json` 与文件清单（快照不含 `node_modules`），不提供写入入口。不存在的 `assetId` 明确报错。
+- 客户端：新增 `LibraryDetailModal`。个人库卡片改为短卡：标题、版本（插件）、类型、状态、描述和动作，不再显示个人库 / 本机的长路径与文件数；卡片即可打开只读详情。修正 `lineDiff`，只有两边文本都存在且不同时才画 diff，避免「只有一侧存在」被当成整段差异。
+- 来源标签：在「设置 → 个人技能」里，按生效路径的 `node_modules/<包名>/` 展示 `来自插件：…`；普通技能显示全局 / 项目来源。`effectiveProvider` 对多个根都返回当前 DSH provider，不能用于判断插件来源，已不使用。
+- 实机验证（DSH 0.4.0-rc.1，重新安装本地 bundle 并刷新后）：设置 → 个人技能显示 *16 本机技能 / 9 DSH 已加载 / 0 已停用 / 0 诊断异常*；`coding-standards` 显示「来源：全局 ~/.dsh/skills」，并可见 `来自插件：@tt-a1i/archify-dsh`、`来自插件：dsh-memory-delta`。
+- 实机验证：个人库「技能」标签 8 张卡；点 `coding-standards` 的只读详情显示「本机与个人库内容一致」和两边正文，不再出现「文本过长或只有一侧存在」的错误提示；切到「插件」标签 17 张橙色卡，点 `@linxin666/dsh-web-all` 显示双版本、内容一致与 74 个快照文件。
+- 自动化：`node --check client/client.js` 通过；完整 **21 passed / 0 failed**，`--core` **14 passed / 0 failed**。

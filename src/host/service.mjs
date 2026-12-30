@@ -564,6 +564,83 @@ export function createPersonalKitService(options = {}) {
     return state;
   }
 
+  function readDetailText(file) {
+    if (!file) return { content: '', bytes: 0, error: '这个条目没有可直接读取的文件' };
+    try {
+      const stat = fs.lstatSync(file);
+      if (stat.isSymbolicLink()) return { content: '', bytes: 0, error: '不跟随符号链接文件' };
+      if (!stat.isFile()) return { content: '', bytes: 0, error: '这个路径不是单个文件' };
+      if (stat.size > 1024 * 1024) {
+        return { content: '', bytes: stat.size, error: '文件超过 1 MB，不在面板里展开预览' };
+      }
+      return { content: fs.readFileSync(file, 'utf8'), bytes: stat.size, error: '' };
+    } catch (error) {
+      return { content: '', bytes: 0, error: messageOf(error) };
+    }
+  }
+
+  /**
+   * Read-only view used by the library card detail modal. This never edits
+   * either the working tree or the local installation.
+   */
+  async function getLibraryDetail({ kind, assetId, workspace } = {}) {
+    const state = await getState({ workspace });
+    const wanted = String(assetId || '');
+    if (kind === 'skill') {
+      const asset = state.librarySkills.find((item) => item.assetId === wanted);
+      if (!asset) throw new Error('找不到这个个人库技能（可能已被移动或删除），请刷新后再试');
+      const local = state.localSkills.find((item) => item.libraryAssetId === asset.assetId) || null;
+      const libraryText = asset.valid === false
+        ? { content: '', bytes: 0, error: '这个技能文件无效，不能预览正文' }
+        : readDetailText(asset.file);
+      const localText = local
+        ? (local.valid === false
+            ? { content: '', bytes: 0, error: '本机这个技能文件无效，不能预览正文' }
+            : readDetailText(local.file))
+        : { content: '', bytes: 0, error: '' };
+      return {
+        ok: true,
+        kind,
+        asset,
+        local,
+        diff: asset.localDiff || null,
+        content: libraryText.content,
+        contentBytes: libraryText.bytes,
+        contentError: libraryText.error,
+        localContent: localText.content,
+        localContentBytes: localText.bytes,
+        localContentError: localText.error,
+      };
+    }
+    if (kind === 'plugin') {
+      const asset = state.libraryPlugins.find((item) => item.assetId === wanted);
+      if (!asset) throw new Error('找不到这个个人库插件（可能已被移动或删除），请刷新后再试');
+      const local = state.localPlugins.find((item) => item.name === asset.name) || null;
+      let localMeta = null;
+      let localFiles = null;
+      let localDetailError = '';
+      if (local?.dir) {
+        try {
+          localMeta = readPluginPackage(local.dir).packageJson || null;
+          localFiles = fileManifest(local.dir).entries;
+        } catch (error) {
+          localDetailError = messageOf(error);
+        }
+      }
+      return {
+        ok: true,
+        kind,
+        asset,
+        local,
+        diff: asset.localDiff || null,
+        localMeta,
+        localFiles,
+        localDetailError,
+      };
+    }
+    throw new Error('详情类型必须是 skill 或 plugin');
+  }
+
   function requireLibrary(env) {
     const loaded = loadConfig(env);
     if (loaded.error) throw new Error(loaded.error);
@@ -1147,6 +1224,7 @@ export function createPersonalKitService(options = {}) {
   return {
     environment,
     getState,
+    getLibraryDetail,
     createLibrary,
     cloneLibrary,
     useExisting,

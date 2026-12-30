@@ -950,6 +950,17 @@ test('service: state, save skill, install with backup, plugin snapshot and insta
   const changedLocal = state.localSkills.find((item) => item.name === 'glob-skill');
   assert.equal(changedLocal.libraryState, 'different');
   assert.deepEqual(changedLocal.diff.changed, ['SKILL.md']);
+  const changedAsset = state.librarySkills.find((item) => item.name === 'glob-skill');
+  const skillDiff = await service.getLibraryDetail({
+    kind: 'skill',
+    assetId: changedAsset.assetId,
+    workspace: env.project,
+  });
+  assert.equal(skillDiff.asset.name, 'glob-skill');
+  assert.equal(skillDiff.local.name, 'glob-skill');
+  assert.equal(skillDiff.diff.changed.includes('SKILL.md'), true);
+  assert.match(skillDiff.content, /initial/);
+  assert.match(skillDiff.localContent, /changed/);
   await service.saveSkill({ localId: changedLocal.localId, workspace: env.project });
   state = await service.getState({ workspace: env.project });
   assert.equal(state.localSkills.find((item) => item.name === 'glob-skill').libraryState, 'synced');
@@ -984,6 +995,31 @@ test('service: state, save skill, install with backup, plugin snapshot and insta
   assert.equal(state.localPlugins[0].libraryState, 'synced');
   assert.equal(state.libraryPlugins[0].libraryState, 'synced');
   assert.equal(state.libraryPlugins[0].assetId, 'plugin:tiny-plugin');
+  const pluginDetail = await service.getLibraryDetail({
+    kind: 'plugin',
+    assetId: 'plugin:tiny-plugin',
+    workspace: env.project,
+  });
+  assert.equal(pluginDetail.asset.version, '1.2.3');
+  assert.equal(pluginDetail.local.name, 'tiny-plugin');
+  assert.equal(pluginDetail.localMeta.name, 'tiny-plugin');
+  assert.equal(pluginDetail.localFiles.some((entry) => entry.path === 'package.json'), true);
+  assert.equal(pluginDetail.localDetailError, '');
+  await assert.rejects(() => service.getLibraryDetail({
+    kind: 'skill',
+    assetId: 'skill:missing',
+    workspace: env.project,
+  }), /找不到这个个人库技能/);
+  await assert.rejects(() => service.getLibraryDetail({
+    kind: 'plugin',
+    assetId: 'plugin:missing',
+    workspace: env.project,
+  }), /找不到这个个人库插件/);
+  await assert.rejects(() => service.getLibraryDetail({
+    kind: 'what',
+    assetId: 'x',
+    workspace: env.project,
+  }), /详情类型必须是/);
   const installedPlugin = await service.installPlugin({ assetId: 'plugin:tiny-plugin', workspace: env.project });
   assert.equal(fakePlugins.calls.length, 1);
   assert.equal(fakePlugins.calls[0].spec, storedPlugin);
@@ -1188,6 +1224,13 @@ test('client and manifest: expected slot/route declarations, no prebuilt depende
   }
   assert.match(settingsClient, /tab === 'project' \? workspacePicker : null/);
   assert.match(client, /function SkillDetailModal\(/);
+  assert.match(client, /function LibraryDetailModal\(/);
+  assert.match(client, /function skillPluginName\(/);
+  assert.match(client, /function lineDiff\(/);
+  assert.match(client, /来自插件：/);
+  assert.match(client, /rpc\('library-detail'/);
+  assert.match(client, /这是个人库条目的只读详情/);
+  assert.match(host, /case 'library-detail'/);
   assert.match(client, /function AddSkillModal\(/);
   assert.match(client, /新建 \/ 导入…/);
   assert.match(client, /模型自动调用/);

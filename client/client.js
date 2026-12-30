@@ -208,6 +208,62 @@ window.__ModuleLoader__.load({
       return examples.length ? `${counts}（${examples.join('；')}）` : counts;
     }
 
+    function skillPluginName(item) {
+      const source = String(item?.effectiveSource || '');
+      if (source.startsWith('plugin-')) return source.slice(7);
+      const file = String(item?.effectivePath || item?.path || '').replace(/\\/gu, '/');
+      const match = file.match(/\/node_modules\/((?:@[^/]+\/)?[^/]+)\//u);
+      return match ? match[1] : '';
+    }
+
+    function skillSourceText(item) {
+      const plugin = skillPluginName(item);
+      if (plugin) return `来自插件：${plugin}`;
+      if (item?.effectiveSource === 'bundled') return '来源：DSH 内置（bundled）';
+      if (item?.effectiveSource === 'runtime') return '来源：DSH 运行时';
+      if (item?.origin) return `来源：${item.origin}`;
+      return '';
+    }
+
+    function lineDiff(before, after) {
+      const a = String(before ?? '').replace(/\r\n?/gu, '\n').split('\n');
+      const b = String(after ?? '').replace(/\r\n?/gu, '\n').split('\n');
+      if (a.length > 900 || b.length > 900) return null;
+      const table = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+      for (let i = a.length - 1; i >= 0; i -= 1) {
+        for (let j = b.length - 1; j >= 0; j -= 1) {
+          table[i][j] = a[i] === b[j]
+            ? table[i + 1][j + 1] + 1
+            : Math.max(table[i + 1][j], table[i][j + 1]);
+        }
+      }
+      const rows = [];
+      let i = 0;
+      let j = 0;
+      while (i < a.length && j < b.length) {
+        if (a[i] === b[j]) {
+          rows.push({ kind: 'same', text: a[i] });
+          i += 1;
+          j += 1;
+        } else if (table[i + 1][j] >= table[i][j + 1]) {
+          rows.push({ kind: 'removed', text: a[i] });
+          i += 1;
+        } else {
+          rows.push({ kind: 'added', text: b[j] });
+          j += 1;
+        }
+      }
+      while (i < a.length) {
+        rows.push({ kind: 'removed', text: a[i] });
+        i += 1;
+      }
+      while (j < b.length) {
+        rows.push({ kind: 'added', text: b[j] });
+        j += 1;
+      }
+      return rows;
+    }
+
     function changeResultText(result) {
       if (!result) return '插件管理器没有返回详情。';
       const application = result.application || result.status || 'unknown';
@@ -553,6 +609,198 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function LibraryDetailModal({ state, onClose }) {
+      if (!state) return null;
+      const { entry, loading, error, detail } = state;
+      const kind = entry.kind || detail?.kind || 'skill';
+      const isPlugin = kind === 'plugin';
+      const asset = detail?.asset || entry.asset || null;
+      const local = detail?.local || entry.local || null;
+      const libraryText = typeof detail?.content === 'string' ? detail.content : '';
+      const localText = typeof detail?.localContent === 'string' ? detail.localContent : '';
+      const diff = detail?.diff || asset?.localDiff || null;
+      const fileEntries = Array.isArray(asset?.files) ? asset.files : [];
+      const fileNames = fileEntries.map((file) => (typeof file === 'string' ? file : file?.path)).filter(Boolean);
+      const badges = [badge(isPlugin ? '插件' : '技能', isPlugin ? 'plugin' : 'skill'), badge('只读', 'muted')];
+      if (entry.state) {
+        const stateInfo = isPlugin && entry.state === 'synced' ? ['已安装', 'ok'] : catalogState(entry.state);
+        badges.push(badge(stateInfo[0], stateInfo[1]));
+      }
+      if (!isPlugin && local?.status && local.valid !== false) badges.push(statusBadge(local));
+      if (isPlugin && local && local.enabled !== undefined) {
+        badges.push(badge(local.enabled ? '已启用' : '未启用', local.enabled ? 'ok' : 'muted'));
+      }
+      if (isPlugin) {
+        if (asset?.version) badges.push(badge(`库 @${asset.version}`, 'info'));
+        if (local?.version) badges.push(badge(`本机 @${local.version}`, 'muted'));
+      }
+      const added = Array.isArray(diff?.added) ? diff.added : [];
+      const removed = Array.isArray(diff?.removed) ? diff.removed : [];
+      const changed = Array.isArray(diff?.changed) ? diff.changed : [];
+      const changeRows = [
+        ...added.map((file) => h('div', { key: `a:${file}`, className: 'dpk-diff-file dpk-diff-file-add' }, `+ ${file}`)),
+        ...removed.map((file) => h('div', { key: `r:${file}`, className: 'dpk-diff-file dpk-diff-file-del' }, `− ${file}`)),
+        ...changed.map((file) => h('div', { key: `c:${file}`, className: 'dpk-diff-file dpk-diff-file-change' }, `~ ${file}`)),
+      ];
+      const textsDiffer = Boolean(libraryText && localText && libraryText !== localText);
+      const lineRows = !isPlugin && textsDiffer
+        ? lineDiff(localText, libraryText)
+        : null;
+
+      let versionBlock = null;
+      if (isPlugin && (asset || local)) {
+        const assetVersion = asset?.version || '—';
+        const localVersion = local?.version || '—';
+        let summary;
+        let tone = 'dpk-version-same';
+        if (asset && local) {
+          const cmp = compareVersions(asset.version, local.version);
+          if (cmp > 0) {
+            summary = `个人库较新：本机 @${localVersion} → 个人库 @${assetVersion}`;
+            tone = 'dpk-version-newer';
+          } else if (cmp < 0) {
+            summary = `本机较新：个人库 @${assetVersion} → 本机 @${localVersion}`;
+            tone = 'dpk-version-local';
+          } else {
+            summary = entry.state === 'synced'
+              ? `版本一致：@${assetVersion}，快照内容也一致。`
+              : `版本一致：@${assetVersion}，但两边快照内容不同。`;
+          }
+        } else if (asset) {
+          summary = `本机未安装；个人库版本 @${assetVersion}。`;
+        } else {
+          summary = `个人库尚无此插件；本机版本 @${localVersion}。`;
+        }
+        versionBlock = h('div', { className: 'dpk-detail-section' },
+          h('div', { className: 'dpk-detail-section-title' }, '版本比较'),
+          h('div', { className: `dpk-version-box ${tone}` }, summary),
+          asset && local && entry.state === 'different'
+            ? h('div', { className: 'dpk-note' }, '版本号不同时以较新的版本为准；版本号相同时则比较快照文件。')
+            : null,
+        );
+      }
+
+      const basic = h('div', { className: 'dpk-detail-section' },
+        h('div', { className: 'dpk-detail-section-title' }, isPlugin ? '插件信息' : '技能信息'),
+        (entry.description || asset?.description || local?.description)
+          ? h('p', { className: 'dpk-note dpk-detail-description' }, entry.description || asset?.description || local?.description)
+          : null,
+        !isPlugin && (asset?.whenToUse || local?.whenToUse)
+          ? h('div', { className: 'dpk-detail-meta' }, `适用时机：${asset?.whenToUse || local?.whenToUse}`)
+          : null,
+        asset?.libraryPath ? h('div', { className: 'dpk-detail-meta' }, `个人库路径：${asset.libraryPath}`) : null,
+        local?.path || local?.dir
+          ? h('div', { className: 'dpk-detail-meta' }, `本机路径：${local.path || local.dir}`)
+          : null,
+        !isPlugin && local ? h('div', { className: 'dpk-detail-meta' }, skillSourceText(local)) : null,
+        !isPlugin && local?.effectivePath && local.status === 'overridden'
+          ? h('div', { className: 'dpk-detail-meta' }, `实际生效副本：${local.effectivePath}`)
+          : null,
+        isPlugin && local?.source ? h('div', { className: 'dpk-detail-meta' }, `安装来源：${local.source}`) : null,
+        isPlugin && local?.official ? h('div', { className: 'dpk-detail-meta' }, '这是 DSH 官方自带或官方分发的插件') : null,
+      );
+
+      const diffBlock = !isPlugin && asset && local
+        ? h('div', { className: 'dpk-detail-section' },
+            h('div', { className: 'dpk-detail-section-title' }, '内容差异'),
+            changeRows.length
+              ? h('div', { className: 'dpk-detail-meta' }, `库独有 ${added.length} · 本机独有 ${removed.length} · 内容不同 ${changed.length}`)
+              : h('div', { className: 'dpk-version-box dpk-version-same' }, '本机与个人库内容一致。'),
+            changeRows.length ? h('div', { className: 'dpk-diff-files' }, ...changeRows) : null,
+            lineRows
+              ? h('div', { className: 'dpk-line-diff' },
+                  h('div', { className: 'dpk-diff-legend' }, 'SKILL.md（− 本机 / + 个人库）'),
+                  ...lineRows.map((row, index) => h('div', {
+                    key: `line:${index}`,
+                    className: `dpk-line-row dpk-line-${row.kind}`,
+                  }, `${row.kind === 'added' ? '+' : (row.kind === 'removed' ? '−' : ' ')} ${row.text}`)),
+                )
+              : null,
+            textsDiffer && !lineRows
+              ? h('div', { className: 'dpk-note' }, 'SKILL.md 文本过长或只有一侧存在，未展开行级比较；上方文件清单仍可用于定位差异。')
+              : null,
+          )
+        : null;
+
+      const textSection = (!isPlugin || libraryText || localText)
+        ? h('div', { className: 'dpk-detail-section' },
+            h('div', { className: 'dpk-detail-section-title' }, isPlugin ? '插件文件' : 'SKILL.md'),
+            detail?.contentError || detail?.localContentError
+              ? h('div', { className: 'dpk-notice dpk-notice-warn' }, detail.contentError || detail.localContentError)
+              : null,
+            !isPlugin && libraryText
+              ? h('div', null,
+                  h('div', { className: 'dpk-detail-meta' }, `个人库 SKILL.md${detail?.contentBytes ? ` · ${fileSizeText(detail.contentBytes)}` : ''}`),
+                  h('pre', { className: 'dpk-skill-code' }, libraryText),
+                )
+              : null,
+            !isPlugin && !asset && localText
+              ? h('div', null,
+                  h('div', { className: 'dpk-detail-meta' }, `本机 SKILL.md${detail?.localContentBytes ? ` · ${fileSizeText(detail.localContentBytes)}` : ''}`),
+                  h('pre', { className: 'dpk-skill-code' }, localText),
+                )
+              : null,
+          )
+        : null;
+
+      const pluginFiles = isPlugin
+        ? h('div', { className: 'dpk-detail-section' },
+            h('div', { className: 'dpk-detail-section-title' }, '快照内容'),
+            asset
+              ? h('div', { className: 'dpk-detail-meta' }, `个人库快照：${asset.fileCount || fileNames.length} 个文件（不包含 node_modules）`)
+              : h('div', { className: 'dpk-detail-meta' }, '这个插件还没有个人库快照。'),
+            fileNames.length
+              ? h('pre', { className: 'dpk-file-list' }, `${fileNames.slice(0, 80).join('\n')}${fileNames.length > 80 ? `\n…另有 ${fileNames.length - 80} 个文件` : ''}`)
+              : null,
+            detail?.localFiles?.length
+              ? h('div', { className: 'dpk-detail-meta' }, `本机文件数：${detail.localFiles.length}`)
+              : null,
+            detail?.localDetailError
+              ? h('div', { className: 'dpk-notice dpk-notice-warn' }, `本机插件包读取失败：${detail.localDetailError}`)
+              : null,
+          )
+        : null;
+
+      return h('div', {
+        className: 'dpk-backdrop',
+        role: 'dialog',
+        'aria-modal': 'true',
+        onMouseDown: (event) => { if (event.target === event.currentTarget) onClose(); },
+      },
+        h('div', { className: 'dpk-modal dpk-modal-wide dpk-library-detail' },
+          h('div', { className: 'dpk-modal-head' },
+            h('div', { className: 'dpk-detail-heading' },
+              h('h3', { className: 'dpk-subheading' }, entry.name || (isPlugin ? '未命名插件' : '未命名技能')),
+              h('div', { className: 'dpk-row-badges' }, ...badges.filter(Boolean)),
+            ),
+            h('button', { type: 'button', className: 'dpk-icon-btn', 'aria-label': '关闭详情', onClick: onClose }, '×'),
+          ),
+          h('div', { className: 'dpk-modal-body' },
+            h('div', { className: 'dpk-note dpk-detail-readonly-hint' },
+              isPlugin
+                ? '这是个人库条目的只读详情；插件的安装、升级与卸载仍由 DSH 官方插件管理器负责。'
+                : '这是个人库条目的只读详情；这里不修改技能。要修改本机技能，请到「个人技能」。'),
+            error ? h('div', { className: 'dpk-notice dpk-notice-err' }, error) : null,
+            loading ? h('div', { className: 'dpk-empty' }, '正在读取详情…') : null,
+            !loading ? basic : null,
+            !loading ? versionBlock : null,
+            !loading ? diffBlock : null,
+            !loading ? textSection : null,
+            !loading ? pluginFiles : null,
+            !loading && asset?.errors?.length
+              ? h('div', { className: 'dpk-errors' }, asset.errors.join('；'))
+              : null,
+            !loading && local?.errors?.length
+              ? h('div', { className: 'dpk-errors' }, local.errors.join('；'))
+              : null,
+          ),
+          h('div', { className: 'dpk-modal-actions' },
+            h('button', { type: 'button', className: 'dpk-btn dpk-btn-small', onClick: onClose }, '关闭'),
+          ),
+        ),
+      );
+    }
+
     function fileToBase64(file) {
       return new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -772,8 +1020,19 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function CatalogCard({ kind, title, badges, actions, children }) {
-      return h('div', { className: `dpk-cat-card dpk-cat-card-${kind}` },
+    function CatalogCard({ kind, title, badges, actions, children, onOpen }) {
+      return h('div', {
+        className: `dpk-cat-card dpk-cat-card-${kind}${onOpen ? ' dpk-cat-clickable' : ''}`,
+        ...(onOpen
+          ? {
+              title: '点击查看只读详情',
+              onClick: (event) => {
+                if (event.target?.closest?.('button')) return;
+                onOpen();
+              },
+            }
+          : {}),
+      },
         h('div', { className: 'dpk-cat-icon', 'aria-hidden': 'true' }, h(KindGlyph, { kind })),
         h('div', { className: 'dpk-cat-main' },
           h('div', { className: 'dpk-cat-head' },
@@ -807,6 +1066,7 @@ window.__ModuleLoader__.load({
       const [showRemote, setShowRemote] = useState(false);
       const [remoteInput, setRemoteInput] = useState('');
       const [reloadToken, setReloadToken] = useState(0);
+      const [libraryDetail, setLibraryDetail] = useState(null);
 
       useEffect(() => {
         if (workspace) return;
@@ -850,6 +1110,7 @@ window.__ModuleLoader__.load({
         storeValue(WORKSPACE_STORAGE_KEY, path);
         setNotice(null);
         setModal(null);
+        setLibraryDetail(null);
         setShowRemote(false);
         setAssetFilter('all');
       }
@@ -858,12 +1119,14 @@ window.__ModuleLoader__.load({
         setTargetScope(scope);
         setAssetFilter('all');
         setNotice(null);
+        setLibraryDetail(null);
       }
 
       function chooseAssetKind(kind) {
         setAssetKind(kind);
         setAssetFilter('all');
         setNotice(null);
+        setLibraryDetail(null);
       }
 
       function ask(config) {
@@ -1083,6 +1346,69 @@ window.__ModuleLoader__.load({
           run: () => rpc('install-plugin', { assetId: asset.assetId, workspace: data.workspace.workspace }),
           success: (result) => `插件「${result.name}@${result.version}」：${changeResultText(result.install)}`,
         });
+      }
+
+      async function openLibraryDetail(entry) {
+        if (!entry || busy) return;
+        const initial = {
+          entry,
+          loading: Boolean(entry.asset || (entry.kind === 'skill' && entry.local)),
+          error: '',
+          detail: null,
+        };
+        setLibraryDetail(initial);
+        try {
+          let result;
+          if (entry.kind === 'plugin' && entry.asset) {
+            result = await rpc('library-detail', {
+              kind: 'plugin',
+              assetId: entry.asset.assetId,
+              workspace: data.workspace.workspace,
+            });
+          } else if (entry.kind === 'plugin') {
+            result = {
+              ok: true,
+              kind: 'plugin',
+              asset: null,
+              local: entry.local,
+              diff: null,
+              localMeta: null,
+              localFiles: null,
+              localDetailError: '',
+            };
+          } else if (entry.asset) {
+            result = await rpc('library-detail', {
+              kind: 'skill',
+              assetId: entry.asset.assetId,
+              workspace: data.workspace.workspace,
+            });
+          } else {
+            const local = await rpc('local-skill-detail', {
+              localId: entry.local.localId,
+              workspace: data.workspace.workspace,
+            });
+            result = {
+              ok: true,
+              kind: 'skill',
+              asset: null,
+              local: entry.local,
+              diff: null,
+              content: '',
+              contentBytes: 0,
+              contentError: '',
+              localContent: local.content || '',
+              localContentBytes: local.bytes || 0,
+              localContentError: local.detailError || '',
+            };
+          }
+          setLibraryDetail((previous) => previous && previous.entry.key === entry.key
+            ? { ...previous, loading: false, detail: result }
+            : previous);
+        } catch (reason) {
+          setLibraryDetail((previous) => previous && previous.entry.key === entry.key
+            ? { ...previous, loading: false, error: messageOf(reason) }
+            : previous);
+        }
       }
 
       const catalog = useMemo(() => {
@@ -1334,13 +1660,11 @@ window.__ModuleLoader__.load({
           title: entry.name,
           badges: rows,
           actions,
+          onOpen: () => openLibraryDetail(entry),
         },
           entry.description ? h('div', { className: 'dpk-row-subtitle' }, entry.description) : null,
-          asset ? h('div', { className: 'dpk-row-meta' }, `库内：${asset.libraryPath}`) : null,
-          local ? h('div', { className: 'dpk-row-meta' }, `本机：${local.path || local.origin}`) : null,
-          local?.diff ? h('div', { className: 'dpk-row-meta dpk-diff-inline' }, `内容差异：${diffCounts(local.diff)}`) : null,
-          local?.status === 'overridden' && local.effectivePath
-            ? h('div', { className: 'dpk-row-meta' }, `实际生效副本：${local.effectivePath}`)
+          skillPluginName(local)
+            ? h('div', { className: 'dpk-row-meta dpk-plugin-origin' }, `来自插件：${skillPluginName(local)}`)
             : null,
           entry.valid
             ? null
@@ -1400,22 +1724,15 @@ window.__ModuleLoader__.load({
           }
           actions = buttons.length ? h('div', { className: 'dpk-inline-actions' }, ...buttons) : null;
         }
-        const versionLine = local?.version && asset?.version && local.version !== asset.version
-          ? `本机 @${local.version} → 库 @${asset.version}`
-          : null;
         return h(CatalogCard, {
           kind: 'plugin',
           key: entry.key,
           title: `${entry.name}${entry.version ? ` @${entry.version}` : ''}`,
           badges: rows,
           actions,
+          onOpen: () => openLibraryDetail(entry),
         },
           entry.description ? h('div', { className: 'dpk-row-subtitle' }, entry.description) : null,
-          versionLine ? h('div', { className: 'dpk-row-meta dpk-diff-inline' }, versionLine) : null,
-          asset ? h('div', { className: 'dpk-row-meta' }, `库内：${asset.libraryPath} · ${asset.fileCount || 0} 个文件`) : null,
-          local ? h('div', { className: 'dpk-row-meta' }, `本机：${local.dir || ''}`) : null,
-          local?.diff ? h('div', { className: 'dpk-row-meta' }, `快照差异：${diffCounts(local.diff)}`) : null,
-          local?.source ? h('div', { className: 'dpk-row-meta' }, `来源写法：${local.source}`) : null,
           entry.valid
             ? null
             : h('div', { className: 'dpk-errors' },
@@ -1547,6 +1864,9 @@ window.__ModuleLoader__.load({
                   ),
                 ),
 
+                h('div', { className: 'dpk-note dpk-detail-hint' },
+                  '点击卡片查看只读详情；右侧按钮仍可直接安装或存入个人库。'),
+
                 assetKind === 'skills'
                   ? h('div', { className: 'dpk-note dpk-scope-row' },
                       h('span', { className: 'dpk-scope-note' }, `${scopeCounts.label} · ${scopeCounts.note}`),
@@ -1593,6 +1913,10 @@ window.__ModuleLoader__.load({
           busy,
           onConfirm: confirmModal,
           onCancel: () => { if (!busy) setModal(null); },
+        }),
+        h(LibraryDetailModal, {
+          state: libraryDetail,
+          onClose: () => setLibraryDetail(null),
         }),
       );
     }
@@ -1997,6 +2321,7 @@ window.__ModuleLoader__.load({
           ),
           },
           item.description ? h('div', { className: 'dpk-row-subtitle' }, item.description) : null,
+          skillSourceText(item) ? h('div', { className: 'dpk-row-meta dpk-plugin-origin' }, skillSourceText(item)) : null,
           item.path ? h('div', { className: 'dpk-row-meta' }, item.path) : null,
           item.valid === false ? h('div', { className: 'dpk-errors' }, (item.errors || []).join('；')) : null,
           item.status === 'overridden' && item.effectivePath
@@ -2364,6 +2689,10 @@ window.__ModuleLoader__.load({
       .dpk-row-subtitle { margin-top:4px; color:var(--dsw-alias-label-secondary); font-size:11px; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
       .dpk-row-meta { margin-top:4px; color:var(--dsw-alias-label-tertiary); font-size:10px; overflow-wrap:anywhere; }
       .dpk-diff-inline { color:var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary)); }
+      .dpk-plugin-origin { color:var(--dsw-alias-state-business-primary); }
+      .dpk-cat-clickable { cursor:pointer; }
+      .dpk-cat-clickable:hover { box-shadow:0 0 0 1px var(--dsw-alias-border-l2); }
+      .dpk-detail-hint { margin:2px 0 0; }
       .dpk-errors { margin-top:4px; color:var(--dsw-alias-state-error-primary); font-size:10px; overflow-wrap:anywhere; }
       .dpk-row-actions { display:flex; align-items:flex-start; flex-shrink:0; }
       .dpk-source-group { border:1px solid var(--dsw-alias-border-l1); border-radius:10px; overflow:hidden; background:var(--dsw-alias-bg-layer-1); }
@@ -2404,6 +2733,23 @@ window.__ModuleLoader__.load({
       .dpk-detail-readonly { margin-top:2px; }
       .dpk-detail-presets { font-size:11px; color:var(--dsw-alias-label-secondary); margin-top:8px; overflow-wrap:anywhere; }
       .dpk-skill-code { margin:0; padding:10px; max-height:300px; overflow:auto; border:1px solid var(--dsw-alias-border-l1); border-radius:8px; background:var(--dsw-alias-bg-base); color:var(--dsw-alias-label-primary); font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:11px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; }
+      .dpk-detail-description { font-size:12px; line-height:1.55; }
+      .dpk-detail-readonly-hint { margin:0; }
+      .dpk-version-box { padding:7px 9px; border:1px solid var(--dsw-alias-border-l1); border-radius:8px; font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
+      .dpk-version-newer { background:var(--dsw-alias-state-warn-tertiary); color:var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary)); }
+      .dpk-version-local { background:var(--dsw-alias-state-business-tertiary); color:var(--dsw-alias-state-business-primary); }
+      .dpk-version-same { background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-secondary); }
+      .dpk-diff-files { display:flex; flex-direction:column; gap:2px; max-height:150px; overflow:auto; padding:5px 7px; border:1px solid var(--dsw-alias-border-l1); border-radius:8px; background:var(--dsw-alias-bg-base); font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:11px; line-height:1.5; }
+      .dpk-diff-file-add { color:var(--dsw-alias-state-success-primary); }
+      .dpk-diff-file-del { color:var(--dsw-alias-state-error-primary); }
+      .dpk-diff-file-change { color:var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary)); }
+      .dpk-line-diff { margin:0; max-height:300px; overflow:auto; border:1px solid var(--dsw-alias-border-l1); border-radius:8px; background:var(--dsw-alias-bg-base); padding:5px 0; }
+      .dpk-diff-legend { padding:0 8px 4px; color:var(--dsw-alias-label-secondary); font-size:10px; }
+      .dpk-line-row { padding:1px 8px; white-space:pre-wrap; overflow-wrap:anywhere; font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:11px; line-height:1.55; }
+      .dpk-line-added { background:var(--dsw-alias-state-success-tertiary); color:var(--dsw-alias-state-success-primary); }
+      .dpk-line-removed { background:var(--dsw-alias-state-error-tertiary); color:var(--dsw-alias-state-error-primary); }
+      .dpk-line-same { color:var(--dsw-alias-label-secondary); }
+      .dpk-file-list { margin:0; padding:10px; max-height:190px; overflow:auto; border:1px solid var(--dsw-alias-border-l1); border-radius:8px; background:var(--dsw-alias-bg-base); color:var(--dsw-alias-label-primary); font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:11px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; }
       .dpk-switch { display:inline-flex; align-items:center; gap:5px; border:0; padding:0; background:transparent; color:var(--dsw-alias-label-secondary); font:inherit; font-size:11px; cursor:pointer; white-space:nowrap; }
       .dpk-switch:disabled { opacity:.55; cursor:default; }
       .dpk-switch-track { display:inline-block; position:relative; width:26px; height:15px; border-radius:999px; background:var(--dsw-alias-bg-layer-2); border:1px solid var(--dsw-alias-border-l2); box-sizing:border-box; transition:background .12s; }

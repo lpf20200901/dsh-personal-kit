@@ -133,6 +133,12 @@ export function apply(ctx) {
         return service.getLocalSkillsState({ workspace: payload.workspace });
       case 'local-skill-detail':
         return service.getLocalSkillDetail({ localId: payload.localId, workspace: payload.workspace });
+      case 'library-detail':
+        return service.getLibraryDetail({
+          kind: payload.kind,
+          assetId: payload.assetId,
+          workspace: payload.workspace,
+        });
       case 'set-skill-invocation':
         return service.setLocalSkillInvocation({
           localId: payload.localId,

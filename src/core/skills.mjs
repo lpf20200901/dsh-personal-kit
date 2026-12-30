@@ -369,6 +369,7 @@ export function buildLocalSkillView({ home, agentsHome, projectRoot, workspace, 
         effective: status === 'effective',
         effectivePath: eff?.path || null,
         effectiveSource: eff?.source || null,
+        effectiveProvider: eff?.provider || null,
       });
     }
   }
@@ -401,6 +402,7 @@ export function buildLocalSkillView({ home, agentsHome, projectRoot, workspace, 
       effective: true,
       effectivePath: eff.path ?? null,
       effectiveSource: eff.source ?? null,
+      effectiveProvider: eff.provider ?? null,
     });
   }
   items.sort((a, b) => {
